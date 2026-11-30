@@ -483,6 +483,38 @@ def _extract_item_tags(res: Any) -> List[str]:
     return extract_item_tags(res)
 
 
+def _is_isbn_choice(res: Any) -> bool:
+    try:
+        isbn = str(get_field(res, "isbn") or "").strip()
+        olid = str(get_field(res, "openlibrary") or "").strip()
+    except Exception:
+        isbn = ""
+        olid = ""
+    return bool(isbn or olid)
+
+
+def _file_result_row(res: Any) -> Dict[str, Any]:
+    tags = [t for t in _extract_item_tags(res) if isinstance(t, str) and t.strip()]
+    title = _display_title_from_result(res)
+    try:
+        file_hash = str(get_field(res, "hash") or "").strip()
+        store = str(get_field(res, "store") or get_field(res, "instance") or "").strip()
+        plugin = str(get_field(res, "plugin") or "hydrusnetwork").strip()
+    except Exception:
+        file_hash = ""
+        store = ""
+        plugin = "hydrusnetwork"
+    return {
+        "hash": file_hash,
+        "store": store,
+        "instance": store,
+        "plugin": plugin,
+        "title": title,
+        "tag": tags,
+        "is_temp": False,
+    }
+
+
 def _set_item_tags(res: Any, tags: List[str]) -> None:
     set_field(res, "tag", tags)
 
@@ -944,6 +976,7 @@ class Add_Tag(Cmdlet):
         # Fallback: if no tag provided explicitly, try to pull from first result payload.
         # IMPORTANT: when -extract is used, users typically want *only* extracted tags,
         # not "re-add whatever tags are already in the payload".
+        tags_from_payload = False
         if not raw_tag and results and not extract_template:
             first = results[0]
             payload_tag = None
@@ -963,6 +996,7 @@ class Add_Tag(Cmdlet):
                     continue
 
             if payload_tag:
+                tags_from_payload = True
                 if isinstance(payload_tag, str):
                     raw_tag = [payload_tag]
                 elif isinstance(payload_tag, list):
@@ -1035,6 +1069,43 @@ class Add_Tag(Cmdlet):
 
         pending_bulk_add: Dict[tuple[int, tuple[str, ...], tuple[str, ...]], Dict[str, Any]] = {}
         _backend_instance_cache: Dict[str, Any] = {}
+        prefetched_tags: Dict[tuple[str, str], List[str]] = {}
+        hashes_by_store: Dict[str, List[str]] = {}
+        for res in results:
+            if isinstance(res, models.PipeObject):
+                store_name = store_override or res.store
+                raw_hash = res.hash
+                inline_tags = list(getattr(res, "tag", None) or [])
+            elif isinstance(res, dict):
+                store_name = store_override or res.get("store")
+                raw_hash = res.get("hash")
+                inline_tags = res.get("tag") or res.get("tags") or []
+            else:
+                continue
+            if not store_name or not raw_hash or _is_isbn_choice(res):
+                continue
+            if inline_tags:
+                continue
+            hashes_by_store.setdefault(str(store_name), []).append(str(raw_hash))
+        for store_name, hashes in hashes_by_store.items():
+            backend, _registry, _exc = _resolve_backend(store_name)
+            bulk_get = getattr(backend, "get_tags_bulk", None) if backend is not None else None
+            if not callable(bulk_get):
+                continue
+            try:
+                fetched = bulk_get(hashes) or {}
+            except Exception:
+                fetched = {}
+            if not isinstance(fetched, dict):
+                continue
+            seen_hashes = set()
+            for file_hash, tags in fetched.items():
+                normalized = str(file_hash).strip().lower()
+                seen_hashes.add(normalized)
+                prefetched_tags[(store_name, normalized)] = list(tags or [])
+            for file_hash in hashes:
+                normalized = str(file_hash).strip().lower()
+                prefetched_tags.setdefault((store_name, normalized), [])
 
         extract_matched_items = 0
         extract_no_match_items = 0
@@ -1283,22 +1354,30 @@ class Add_Tag(Cmdlet):
                 return 1
 
             inline_tags = _extract_item_tags(res)
-            use_inline_tags = bool(inline_tags)
+            isbn_choice = _is_isbn_choice(res)
+            use_inline_tags = bool(inline_tags) and not isbn_choice
 
             if use_inline_tags:
                 existing_tag_list = [t for t in inline_tags if isinstance(t, str)]
             else:
-                try:
-                    existing_tag, _src = backend.get_tag(resolved_hash, config=config)
-                except Exception:
-                    existing_tag = []
-                existing_tag_list = [t for t in (existing_tag or []) if isinstance(t, str)]
+                cached_tags = prefetched_tags.get((str(store_name), str(resolved_hash).strip().lower()))
+                if cached_tags is not None:
+                    existing_tag_list = [t for t in cached_tags if isinstance(t, str)]
+                else:
+                    try:
+                        existing_tag, _src = backend.get_tag(resolved_hash, config=config)
+                    except Exception:
+                        existing_tag = []
+                    existing_tag_list = [t for t in (existing_tag or []) if isinstance(t, str)]
             existing_lower = {t.lower()
                               for t in existing_tag_list}
             original_title = _extract_title_tag(existing_tag_list)
 
-            # Per-item tag list (do not mutate shared list)
             item_tag_to_add = list(tag_to_add)
+            if tags_from_payload or isbn_choice:
+                own_tags = [t for t in inline_tags if isinstance(t, str) and t.strip()]
+                if own_tags:
+                    item_tag_to_add = own_tags
 
             if extract_template:
                 candidates2 = _get_title_candidates_for_extraction(
@@ -1488,7 +1567,7 @@ class Add_Tag(Cmdlet):
                 _refresh_tag_view(res, resolved_hash, str(store_name), raw_path, config)
 
             if is_last_stage:
-                display_items.append(res)
+                display_items.append(_file_result_row(res) if isbn_choice else res)
 
             ctx.emit(res)
 

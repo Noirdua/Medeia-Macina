@@ -351,19 +351,22 @@ def _looks_book(item: Any, have: Dict[str, List[str]]) -> bool:
 
 
 def _norm_book_author(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    collapsed = str(text or "").lower().replace(".", " ")
+    return re.sub(r"[^a-z0-9]+", " ", collapsed).strip()
+
+
+def _author_tokens(text: str) -> List[str]:
+    return [token for token in _norm_book_author(text).split() if len(token) > 1]
 
 
 def _author_matches(item_author: str, candidate_author: str) -> bool:
-    a = _norm_book_author(item_author)
-    if not a:
+    needed = _author_tokens(item_author)
+    if not needed:
         return True
-    ca = _norm_book_author(candidate_author)
-    if not ca:
+    have = set(_author_tokens(candidate_author))
+    if not have:
         return False
-    if a in ca or ca in a:
-        return True
-    return bool(set(a.split()) & set(ca.split()))
+    return all(token in have for token in needed)
 
 
 def _looks_audio(item: Any, have: Dict[str, List[str]]) -> bool:
@@ -780,7 +783,7 @@ def _book_isbn_candidates(
         if title and author:
             queries.append(f'title:"{title}" author:"{author}"')
             queries.append(f"{title} {author}")
-        if title:
+        elif title:
             queries.append(title)
         items: List[Any] = []
         seen_keys: set[str] = set()
@@ -810,6 +813,8 @@ def _book_isbn_candidates(
             continue
         seen_id.add(key)
         authors = [str(a).strip() for a in (it.get("authors") or []) if str(a).strip()]
+        if author and not any(_author_matches(author, person) for person in authors):
+            continue
         tags = list(plugin.to_tags(it))
         if isbn and not any(str(t).lower().startswith(("isbn_13:", "isbn_10:")) for t in tags):
             tags.append(f"isbn_13:{isbn.replace('-', '')}" if len(isbn.replace("-", "")) == 13 else f"isbn_10:{isbn.replace('-', '')}")
@@ -838,16 +843,28 @@ def _publish_book_candidates(
     except Exception:
         return False
 
-    table = Table("ISBN matches")
+    source_count = len({str(entry.get("hash") or entry.get("item_title") or "") for entry in ambiguous})
+    table = Table("ISBN matches" if source_count != 1 else f"ISBN matches: {str(ambiguous[0].get('item_title') or '').strip()}")
     table.set_table("metadata.isbn")
     table.set_source_command("metadata", ["-add"])
+    table.set_header_lines([
+        "File [n] is the source book. Pick one match row for each file, for example @2,@5,@10.",
+    ])
     selection_payload: List[Dict[str, Any]] = []
+    file_numbers: Dict[str, int] = {}
     for entry in ambiguous:
         item_title = str(entry.get("item_title") or "").strip()
         file_hash = str(entry.get("hash") or "").strip()
+        file_key = file_hash or item_title
+        if file_key not in file_numbers:
+            file_numbers[file_key] = len(file_numbers) + 1
+        file_label = f"[{file_numbers[file_key]}] {item_title or file_hash[:12]}"
         store = str(entry.get("store") or entry.get("instance") or "").strip()
         plugin = str(entry.get("plugin") or "hydrusnetwork").strip()
+        item_author = str(entry.get("item_author") or "").strip()
         for candidate in entry.get("candidates") or []:
+            if item_author and not _author_matches(item_author, str(candidate.get("author") or "")):
+                continue
             tags = [str(t) for t in candidate.get("tags") or [] if str(t).strip()]
             title = str(candidate.get("title") or item_title)
             payload = {
@@ -862,7 +879,8 @@ def _publish_book_candidates(
                 "isbn": str(candidate.get("isbn") or ""),
                 "openlibrary": str(candidate.get("openlibrary") or ""),
                 "columns": [
-                    ("Title", title),
+                    ("File", file_label),
+                    ("Match", title),
                     ("Author", str(candidate.get("author") or "")),
                     ("Year", str(candidate.get("year") or "")),
                     ("ISBN", str(candidate.get("isbn") or "")),
@@ -1100,6 +1118,8 @@ class Auto_Tag(Cmdlet):
         pending_notes: Dict[str, List[Tuple[str, str, str]]] = {}
         display_items: List[Any] = []
         ambiguous_books: List[Dict[str, Any]] = []
+        books_matched = 0
+        books_missed = 0
         try:
             progress.set_status("loading hydrus urls")
         except Exception:
@@ -1169,37 +1189,40 @@ class Auto_Tag(Cmdlet):
                 and not any(str(t).lower().startswith("isbn") for t in existing + suggested)
                 and _looks_book(item, have_now_early)
             ):
-                author = (have_now_early.get("author") or have_now_early.get("creator") or [""])[0]
-                candidates = _book_isbn_candidates(
+                author = (
+                    have_now_early.get("author")
+                    or have_now_early.get("authors")
+                    or have_now_early.get("creator")
+                    or [""]
+                )[0]
+                candidates = list(_book_isbn_candidates(
                     title,
                     author,
                     archive_ids=_archive_ids_from_tags(existing + suggested),
-                )
-                matched = [
-                    c for c in candidates
-                    if not author or _author_matches(author, str(c.get("author") or ""))
-                ]
-                unique = matched if len(matched) == 1 else (list(candidates) if len(candidates) == 1 else [])
-                if unique:
+                ))
+                if len(candidates) == 1:
+                    books_matched += 1
                     offshoot_ok = True
-                    for extra in unique[0]["tags"]:
+                    for extra in candidates[0]["tags"]:
                         if str(extra).lower().startswith("source:"):
                             continue
                         if extra.lower() not in {t.lower() for t in existing + suggested}:
                             suggested.append(extra)
                 elif len(candidates) > 1:
-                    ordered = matched + [c for c in candidates if c not in matched]
                     file_hash_b, store_b = _item_hash_store(item)
                     book_candidates.append(
                         {
                             "item_title": title,
+                            "item_author": author,
                             "hash": file_hash_b,
                             "store": store_b,
                             "instance": store_b or str(get_field(item, "instance") or "").strip(),
                             "plugin": str(get_field(item, "plugin") or "hydrusnetwork").strip(),
-                            "candidates": list(ordered),
+                            "candidates": candidates,
                         }
                     )
+                elif _looks_book(item, have_now_early):
+                    books_missed += 1
             if book_candidates:
                 ambiguous_books.extend(book_candidates)
             mb_title = ""
@@ -1353,16 +1376,21 @@ class Auto_Tag(Cmdlet):
             progress.clear_status()
         except Exception:
             pass
-        if added or notes_set:
-            log(
-                f"metadata -auto: added {added} tag(s) and {notes_set} lyrics note(s) across {len(items)} row(s)"
-            )
+        from SYS.logger import debug_panel
+
+        debug_panel(
+            "metadata -auto",
+            [
+                ("added", added),
+                ("lyrics", notes_set),
+                ("rows", len(items)),
+                ("matched", books_matched),
+                ("need match", len(ambiguous_books)),
+                ("missed", books_missed),
+            ],
+        )
         if ambiguous_books and _publish_book_candidates(ambiguous_books, config or {}):
             _close_progress()
-            log(
-                "Multiple ISBN matches found. Pick one with @N.",
-                file=sys.stderr,
-            )
             return 0
         _close_progress()
         _display_auto_tag_items(display_items)

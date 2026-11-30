@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from SYS import models
 from SYS import pipeline as ctx
-from SYS.logger import log, debug, debug_panel
+from SYS.logger import log, debug, debug_panel, status_panel
 from SYS.payload_builders import build_table_result_payload
 from SYS.pipeline_progress import PipelineProgress
 from SYS.result_publication import overlay_existing_result_table, publish_result_table
@@ -287,6 +287,11 @@ class Add_File(Cmdlet):
                             ],
                         )
                         source_arg = None
+                        dir_scan_results = Add_File._without_hydrus_duplicates(
+                            dir_scan_results,
+                            config,
+                            instance_name=Add_File._pipeline_hydrus_instance(plugin_instance),
+                        )
                 except Exception as exc:
                     debug_panel(
                         "add-file directory",
@@ -378,11 +383,17 @@ class Add_File(Cmdlet):
                 [("source", "directory"), ("files", len(items_to_process))],
             )
         elif source_arg:
-            items_to_process: List[Any] = [result]
+            items_to_process = [result]
         elif isinstance(result, list) and result:
             items_to_process = list(result)
         else:
             items_to_process = [result]
+        if isinstance(items_to_process, list) and Add_File._normalize_plugin_key(plugin_name) in {"hydrusnetwork", "hydrus"}:
+            items_to_process = Add_File._without_hydrus_duplicates(
+                items_to_process,
+                config,
+                instance_name=str(plugin_instance or location or "").strip(),
+            )
 
         if dir_scan_mode:
             try:
@@ -450,8 +461,11 @@ class Add_File(Cmdlet):
                 except Exception:
                     pass
                 if not rows:
-                    log("No supported files in that directory.", file=sys.stderr)
-                    return 1
+                    log(
+                        "No new files to add. Every scanned file is already in Hydrus.",
+                        file=sys.stderr,
+                    )
+                    return 0
                 log(f"Found {len(rows)} files. Select with @N, @1-{len(rows)}, or @* to add them.")
                 return 0
             except Exception as exc:
@@ -913,6 +927,115 @@ class Add_File(Cmdlet):
             if value:
                 return str(value).strip()
         return ""
+
+    @staticmethod
+    def _pipeline_hydrus_instance(explicit: Optional[str] = None) -> str:
+        named = str(explicit or "").strip()
+        if named:
+            return named
+        try:
+            text = ctx.get_current_command_text("")
+        except Exception:
+            text = ""
+        if not text:
+            return ""
+        try:
+            from SYS.cli_syntax import tokenize_command
+
+            tokens = [str(token) for token in tokenize_command(text)]
+        except Exception:
+            tokens = text.split()
+        stages: List[List[str]] = [[]]
+        for token in tokens:
+            if token == "|":
+                stages.append([])
+            else:
+                stages[-1].append(token)
+        for stage in stages:
+            lowered = [token.lower() for token in stage]
+            if "hydrusnetwork" not in lowered and "hydrus" not in lowered:
+                continue
+            for flag in ("-instance", "--instance"):
+                if flag in lowered:
+                    idx = lowered.index(flag)
+                    if idx + 1 < len(stage):
+                        return stage[idx + 1]
+        return ""
+
+    @staticmethod
+    def _without_hydrus_duplicates(
+        files: Optional[List[Dict[str, Any]]],
+        config: Dict[str, Any],
+        *,
+        instance_name: str = "",
+    ) -> List[Dict[str, Any]]:
+        rows = list(files or [])
+        instance = str(instance_name or "").strip()
+        if not rows or not instance:
+            return rows
+        def _hash_of(row: Any) -> str:
+            if isinstance(row, dict):
+                return str(row.get("hash") or "").strip().lower()
+            return str(getattr(row, "hash", "") or "").strip().lower()
+
+        hashes = [_hash_of(row) for row in rows if _hash_of(row)]
+        if not hashes:
+            return rows
+        try:
+            deps = _CommandDependencies(config)
+            provider = deps.get_plugin_for_cmdlet("hydrusnetwork", "add-file")
+            resolved = provider.resolve_backend(instance) if provider is not None else (None, None)
+            backend = resolved[1] if isinstance(resolved, tuple) else None
+        except Exception:
+            backend = None
+        fetch = getattr(backend, "fetch_files_metadata", None)
+        if not callable(fetch):
+            return rows
+        try:
+            payload = fetch(
+                hashes,
+                include_file_services=True,
+                include_is_trashed=True,
+                include_size=True,
+            ) or {}
+        except Exception:
+            return rows
+        requested = set(hashes)
+        known: set[str] = set()
+        metas = payload.get("metadata") if isinstance(payload, dict) else None
+        for meta in metas or []:
+            if not isinstance(meta, dict) or meta.get("file_id") is None:
+                continue
+            file_hash = str(meta.get("hash") or "").strip().lower()
+            if file_hash not in requested or not Add_File._hydrus_has_local_file(meta):
+                continue
+            known.add(file_hash)
+        kept = [row for row in rows if _hash_of(row) not in known]
+        skipped = [row for row in rows if _hash_of(row) in known]
+        def _name_of(row: Any) -> str:
+            if isinstance(row, dict):
+                return str(row.get("name") or row.get("title") or _hash_of(row)[:12])
+            return str(getattr(row, "title", "") or getattr(row, "name", "") or _hash_of(row)[:12])
+
+        names = [_name_of(row) for row in skipped]
+        preview = ", ".join(names[:8])
+        if len(names) > 8:
+            preview = f"{preview}, +{len(names) - 8} more"
+        status_panel(
+            "Hydrus duplicates",
+            [
+                ("instance", instance),
+                ("checked", len(requested)),
+                ("already stored", len(skipped)),
+                ("remaining", len(kept)),
+                ("skipped", preview or "-"),
+            ],
+        )
+        return kept
+
+    @staticmethod
+    def _hydrus_has_local_file(meta: Dict[str, Any]) -> bool:
+        return meta.get("file_id") is not None
 
     @staticmethod
     def _hydrus_availability_error(

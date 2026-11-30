@@ -5,6 +5,22 @@ from typing import Any, Dict, List, Sequence, Set, Tuple
 UNIQUE_TAG_NAMESPACES = frozenset({"title"})
 
 
+def normalize_stored_tag(tag: str) -> str:
+    text = str(tag or "").strip()
+    if not text:
+        return ""
+    if ":" not in text:
+        return text.lower()
+    namespace, value = text.split(":", 1)
+    namespace = namespace.strip().lower()
+    value = value.strip()
+    if not namespace:
+        return text.lower()
+    if namespace == "title":
+        return f"title:{value}"
+    return f"{namespace}:{value.lower()}"
+
+
 def compute_namespaced_tag_overwrite(
     existing_tags: Sequence[Any],
     incoming_tags: Sequence[Any],
@@ -16,7 +32,9 @@ def compute_namespaced_tag_overwrite(
                 continue
             text = value.strip()
             if text:
-                out.append(text.lower())
+                stored = normalize_stored_tag(text)
+                if stored:
+                    out.append(stored)
         return out
 
     def _ns_of(tag: str) -> str:

@@ -702,6 +702,32 @@ class CLI:
         def _open_completions(event: Any) -> None:
             event.app.current_buffer.start_completion(select_first=False)
 
+        def _fill_path_ellipsis(buff: Any) -> bool:
+            try:
+                from SYS.path_picker import line_has_path_ellipsis, replace_path_ellipsis
+
+                text = str(buff.text or "")
+                if not line_has_path_ellipsis(text):
+                    return False
+                expanded = replace_path_ellipsis(text)
+            except Exception:
+                return False
+            if expanded is None:
+                return True
+            if expanded != text:
+                buff.set_document(Document(expanded, cursor_position=len(expanded)))
+            return True
+
+        @completion_keys.add("enter")
+        def _enter_keeps_path_picker(event: Any) -> None:
+            buff = event.app.current_buffer
+            if buff.complete_state is not None and buff.complete_state.current_completion is not None:
+                buff.apply_completion(buff.complete_state.current_completion)
+                return
+            if _fill_path_ellipsis(buff):
+                return
+            buff.validate_and_handle()
+
         session = PromptSession(
             completer=cast(Any,
                            completer),

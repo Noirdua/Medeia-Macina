@@ -1240,6 +1240,8 @@ class PipelineExecutor:
                                 if not action:
                                     continue
                                 head = [str(tok).replace("_", "-").strip().lower() for tok in action[:3]]
+                                if head and head[0] in {"metadata", "tag"}:
+                                    continue
                                 if "add" in head or "-add" in head or "-path" in head:
                                     looks_like_file_add = True
                                     break
@@ -2788,7 +2790,9 @@ class PipelineExecutor:
                                         )
                                     except Exception:
                                         pass
-                                    if post_stage_table is not None:
+                                    if post_stage_table is not None and not getattr(
+                                        post_stage_table, "_rendered_by_cmdlet", False
+                                    ):
                                         try:
                                             from SYS.rich_display import (
                                                 stdout_console,

@@ -73,6 +73,7 @@ TAG_FUNCTIONS: Dict[str, Dict[str, Any]] = {
     "lower": {"aliases": [], "args": ["value"], "signature": "lower($value)", "help": "Lowercase"},
     "upper": {"aliases": [], "args": ["value"], "signature": "upper($value)", "help": "Uppercase"},
     "caps": {"aliases": ["titlecase"], "args": ["value"], "signature": "caps($value)", "help": "Title case"},
+    "space": {"aliases": ["splitcaps", "uncamel"], "args": ["value"], "signature": "space($value)", "help": "Insert spaces at capitals"},
 }
 
 
@@ -775,7 +776,23 @@ def _apply_tag_value_function(
             return None
         return str(resolved_values[0]).title()
 
+    if func in {"space", "splitcaps", "uncamel"}:
+        if len(resolved_values) != 1 or unresolved_flags[0]:
+            return None
+        return _split_camel_spaces(str(resolved_values[0]))
+
     return None
+
+
+def _split_camel_spaces(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", raw)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    spaced = re.sub(r"(?<=[A-Za-z])(?=\d)", " ", spaced)
+    spaced = re.sub(r"(?<=\d)(?=[A-Za-z])", " ", spaced)
+    return re.sub(r"\s+", " ", spaced).strip()
 
 
 _FUNCTION_NAME_HEAD_RE = re.compile(r"<([a-zA-Z_][a-zA-Z0-9_-]*)\(")

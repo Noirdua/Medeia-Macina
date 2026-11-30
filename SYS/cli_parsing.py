@@ -144,7 +144,7 @@ TOKEN_PATTERN = re.compile(
     re.VERBOSE,
 )
 KEY_PREFIX_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*:)(.*)$")
-SELECTION_RANGE_RE = re.compile(r"^[0-9\-\*,]+$")
+SELECTION_RANGE_RE = re.compile(r"^[0-9\-\*,@]+$")
 DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 SYSTEM_TOKEN_RE = re.compile(r"^#([A-Za-z_][A-Za-z0-9_]*)?(<=|>=|!=|==|=|<|>)?(\d+)?(,?)$")
 
@@ -163,6 +163,7 @@ class SelectionSyntax:
         - @2-5
         - @{1,3,5}
         - @2,5,7-9
+        - @2,@5,@7
 
         Special (non-concrete) selectors return None:
         - @* (select all)
@@ -184,6 +185,8 @@ class SelectionSyntax:
         seen: set[int] = set()
         for part in selector.split(","):
             part = part.strip()
+            if part.startswith("@"):
+                part = part[1:].strip()
             if not part:
                 continue
 

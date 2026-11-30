@@ -234,8 +234,10 @@ metadata -add "code:upper($(code))"
 ```
 
 `slug` / `sanitize` lowercases and turns non-alphanumerics into `_`.
-`caps` / `titlecase` title-cases words. Prefer keeping source tags lowercase
-and using these only for cleanup.
+`caps` / `titlecase` title-cases words. `space` / `splitcaps` inserts spaces
+where a capital or digit starts a new word, so `ThisIsOneExample` becomes
+`This Is One Example`. Title tags keep the capitals you write. Other tags
+are still stored lowercase.
 
 ## Commas Inside Transforms
 
