@@ -702,6 +702,22 @@ class Add_File(Cmdlet):
                     successes += 1
                     continue
 
+                if has_downstream_stage and not plugin_name and not location and not local_export_destination:
+                    source_path = Path(str(media_path))
+                    payload = {
+                        "path": str(source_path),
+                        "title": source_path.stem,
+                        "hash": file_hash or "",
+                        "is_temp": False,
+                    }
+                    try:
+                        payload["size"] = source_path.stat().st_size
+                    except Exception:
+                        pass
+                    ctx.emit(payload)
+                    successes += 1
+                    continue
+
                 if location:
                     try:
                         backend_registry = storage_registry or deps.get_backend_registry()
