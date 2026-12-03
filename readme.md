@@ -59,9 +59,26 @@ Requirements:
 - Git (used to clone the repository)
 - `mpv` recommended for playback workflows
 
-The canonical installer is `scripts/bootstrap.py`. It works on Linux, macOS, and
-Windows. It creates a `.venv`, installs dependencies, and exposes the `mm`
-console command.
+The canonical installer is [`scripts/bootstrap.py`](https://github.com/Noirdua/Medeia-Macina/blob/main/scripts/bootstrap.py).
+It works on Linux, macOS, and Windows. It creates a `.venv`, installs
+dependencies, and exposes the `mm` console command.
+
+You do not need to clone the repository first. The script fetches the source
+itself. Git is still required.
+
+### Without cloning
+
+Linux / macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Noirdua/Medeia-Macina/main/scripts/bootstrap.py | python3 - --no-mpv --no-deno --no-playwright
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Noirdua/Medeia-Macina/main/scripts/bootstrap.py | python - --no-mpv --no-deno --no-playwright
+```
 
 ### Linux / macOS
 
