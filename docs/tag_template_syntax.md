@@ -193,6 +193,35 @@ metadata -add "disc_next:increment($(disc), -1)"
 
 If `episode:3` exists, the first resolves to `episode_next:4`.
 
+`increment` is not a row counter. `increment(1, 1)` is `1 + 1` on every row.
+
+### Table Row And Columns
+
+`$(#)` is the current table row number. `index()` is the same number.
+`index(start, step)` offsets it (`index(1, 1)` is the plain row number).
+Aliases: `row`, `num`.
+
+Sort or filter the table first. `@*` then tags in that order, so row 1
+becomes `track:1`, row 2 becomes `track:2`, and so on.
+
+```powershell
+.table -sort title
+@* | metadata -add "track:$(#)"
+@* | metadata -add "track:index()"
+@* | metadata -add "track:padding(2, $(#))"
+```
+
+`$(@Header)` and `column(Header)` copy a displayed cell. Header match is
+case-insensitive. `@` is optional inside `column()`.
+
+```powershell
+@* | metadata -add "label:$(@Title)"
+@* | metadata -add "label:column(TAG)"
+```
+
+A subset keeps the visible row number: `@5` resolves `$(#)` to `5`.
+With no table, items are numbered from 1 in command order.
+
 ### Date Transform
 
 Use `date(value, format)` (aliases `formatdate`, `datefmt`). If you omit the
@@ -576,6 +605,8 @@ publisher:oxford
 - `replace(value, old, new)` substring replace
 - `regex(value, pattern, replacement)` / `sub` regex replace
 - `increment(value, n)` / `inc` integer offset (default `1`)
+- `$(#)` / `index()` / `row` / `num` current table row (`index(start, step)`)
+- `$(@Header)` / `column(header)` displayed table cell
 - `date(value, format)` / `formatdate` date format (Preferences if omitted)
 - `if(cond, then, else)` / `if2(a, b, ...)` (Mp3tag/Picard style)
 - `trim` / `left` / `right` / `cutleft` / `cutright`

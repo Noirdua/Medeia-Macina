@@ -871,6 +871,8 @@ class Add_Tag(Cmdlet):
                 "- Use $(namespace) inside a tag value to insert existing values, e.g. metadata -add \"title:$(track) - $(series)\".",
                 "- Format dates inline: metadata -add \"title:$(date, MM/DD/YY) $(series)\".",
                 "- Transforms: cutleft($(title), 27), left($(title), 10), padding(2, $(track)). Tab-complete shows signature and types.",
+                "- Table order: metadata -add \"track:$(#)\" or \"track:index(1, 1)\". Reorder with .table -sort, then @*.",
+                "- Table column: metadata -add \"label:$(@Title)\" or \"label:column(TAG)\".",
                 "- A transform with the wrong arity or type is rejected (not stored as a literal).",
                 "- Or <date($(date), MM/DD/YYYY)>. Tokens: YYYY YY MM DD MMM MMMM.",
                 "- See docs/tag_template_syntax.md for recipe-style examples and the current shared template syntax.",
@@ -1111,7 +1113,7 @@ class Add_Tag(Cmdlet):
         extract_no_match_items = 0
         display_items: List[Any] = []
 
-        for res in results:
+        for batch_index, res in enumerate(results, 1):
             store_name: Optional[str]
             raw_hash: Optional[str]
             raw_path: Optional[str]
@@ -1243,6 +1245,7 @@ class Add_Tag(Cmdlet):
                                 item_tag_to_add,
                                 existing_tags=merge_sequences(existing_tag_list, item_tag_to_add, case_sensitive=True),
                                 result=res,
+                                row_index=batch_index,
                             )
                             unresolved_template_count += len(unresolved_templates)
                             item_tag_to_add = [
@@ -1446,6 +1449,7 @@ class Add_Tag(Cmdlet):
                 item_tag_to_add,
                 existing_tags=merge_sequences(existing_tag_list, item_tag_to_add, case_sensitive=True),
                 result=res,
+                row_index=batch_index,
             )
             unresolved_template_count += len(unresolved_templates)
             item_tag_to_add = [

@@ -61,6 +61,8 @@ TAG_FUNCTIONS: Dict[str, Dict[str, Any]] = {
     "replace": {"aliases": [], "args": ["value", "value", "value"], "signature": "replace($value, old, new)", "help": "Replace old with new"},
     "regex": {"aliases": ["sub"], "args": ["value", "value", "value"], "signature": "regex($value, pattern, replacement)", "help": "Regex substitution"},
     "increment": {"aliases": ["inc", "add"], "args": ["value", "number"], "min_args": 1, "signature": "increment($value, n)", "help": "Add n (default 1)"},
+    "index": {"aliases": ["row", "num"], "args": ["number", "number"], "min_args": 0, "signature": "index(start, step)", "help": "Table row number (start/step optional)"},
+    "column": {"aliases": ["col"], "args": ["value"], "signature": "column(header)", "help": "Value from a table column"},
     "date": {"aliases": ["formatdate", "datefmt"], "args": ["value", "format"], "min_args": 1, "signature": "date($value, format)", "help": "Format a date"},
     "trim": {"aliases": ["strip"], "args": ["value"], "signature": "trim($value)", "help": "Strip whitespace"},
     "left": {"aliases": [], "args": ["value", "number"], "signature": "left($value, n)", "help": "First n characters"},
@@ -317,6 +319,9 @@ def _expand_bare_tag_placeholders(text: str) -> str:
         for prefix in prefixes:
             if prefix and start >= len(prefix) and raw[start - len(prefix):start] == prefix:
                 return match.group(0)
+        name = _tag_identifier_before(raw, start)
+        if name and name.lower() in _known_tag_function_names():
+            return match.group(0)
         return f"{primary}({match.group(1)})"
 
     return _BARE_FIELD_RE.sub(_repl, raw)
@@ -386,6 +391,172 @@ def _add_tag_values_to_lookup(lookup: Dict[str, List[str]], tag_text: Any) -> No
         values = lookup.setdefault(key, [])
         if value_text not in values:
             values.append(value_text)
+
+
+def _result_identity(result: Any) -> tuple[str, str]:
+    if result is None:
+        return "", ""
+    try:
+        from SYS.item_accessors import get_field
+    except Exception:
+        get_field = None
+
+    def _read(name: str) -> str:
+        value = None
+        if callable(get_field):
+            try:
+                value = get_field(result, name)
+            except Exception:
+                value = None
+        if value is None and isinstance(result, dict):
+            value = result.get(name)
+        elif value is None:
+            value = getattr(result, name, None)
+        return str(value or "").strip().lower()
+
+    return _read("hash") or _read("hash_hex") or _read("file_hash"), _read("store") or _read("instance")
+
+
+def _column_map_from_entries(entries: Any) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    if not isinstance(entries, list):
+        return out
+    for entry in entries:
+        name = ""
+        value = ""
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or entry.get("header") or "").strip()
+            value = entry.get("value")
+        elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
+            name = str(entry[0] or "").strip()
+            value = entry[1]
+        elif hasattr(entry, "name"):
+            name = str(getattr(entry, "name", "") or "").strip()
+            value = getattr(entry, "value", "")
+        if not name or name == "#":
+            continue
+        out[name] = "" if value is None else str(value)
+    return out
+
+
+def _item_column_map(result: Any) -> Dict[str, str]:
+    raw = None
+    if isinstance(result, dict):
+        raw = result.get("columns")
+    elif result is not None:
+        raw = getattr(result, "columns", None)
+    return _column_map_from_entries(raw)
+
+
+def _row_column_map(row: Any) -> Dict[str, str]:
+    return _column_map_from_entries(list(getattr(row, "columns", None) or []))
+
+
+def _table_row_sources() -> list[tuple[str, list]]:
+    try:
+        from SYS import pipeline as ctx
+    except Exception:
+        return []
+    found: list[tuple[str, list]] = []
+    for label, getter in (
+        ("display", "get_display_table"),
+        ("stage", "get_current_stage_table"),
+        ("last", "get_last_result_table"),
+    ):
+        fn = getattr(ctx, getter, None)
+        if not callable(fn):
+            continue
+        try:
+            table = fn()
+        except Exception:
+            continue
+        rows = list(getattr(table, "rows", None) or [])
+        if rows:
+            found.append((label, rows))
+    return found
+
+
+def _match_table_row(
+    rows: Sequence[Any],
+    result: Any,
+    row_index: Optional[int],
+) -> Optional[tuple[int, Any]]:
+    if not rows or result is None:
+        return None
+    for idx, row in enumerate(rows, 1):
+        payload = getattr(row, "payload", None)
+        if payload is not None and payload is result:
+            return idx, row
+    wanted_hash, wanted_store = _result_identity(result)
+    hits: list[tuple[int, Any]] = []
+    if wanted_hash:
+        for idx, row in enumerate(rows, 1):
+            payload = getattr(row, "payload", None)
+            ph, ps = _result_identity(payload)
+            if ph != wanted_hash:
+                continue
+            if wanted_store and ps and ps != wanted_store:
+                continue
+            hits.append((idx, row))
+    if len(hits) == 1:
+        return hits[0]
+    if isinstance(row_index, int) and 1 <= row_index <= len(rows):
+        row = rows[row_index - 1]
+        ph, ps = _result_identity(getattr(row, "payload", None))
+        if (not wanted_hash or not ph or ph == wanted_hash) and (
+            not wanted_store or not ps or ps == wanted_store
+        ):
+            return row_index, row
+    if len(hits) > 1 and isinstance(row_index, int):
+        for idx, row in hits:
+            if idx == row_index:
+                return idx, row
+    return None
+
+
+def _table_order_context(
+    result: Any,
+    row_index: Optional[int],
+) -> tuple[Optional[int], Dict[str, str]]:
+    """Resolve the visible table row number and column cells for one item."""
+    columns = _item_column_map(result)
+    number: Optional[int] = None
+    sources = _table_row_sources()
+    for label, rows in sources:
+        matched = _match_table_row(rows, result, row_index if label != "last" else None)
+        if matched is None:
+            continue
+        idx, row = matched
+        columns.update(_row_column_map(row))
+        if number is None and label != "last":
+            number = idx
+        if number is not None:
+            break
+    if number is None and isinstance(row_index, int) and row_index > 0:
+        number = row_index
+    if not any(str(name).strip().lower() == "title" for name in columns):
+        title_text = extract_title_from_result(result)
+        if title_text:
+            columns["Title"] = title_text
+    return number, columns
+
+
+def _inject_table_order_lookup(
+    lookup: Dict[str, List[str]],
+    order_index: Optional[int],
+    columns: Optional[Dict[str, str]],
+) -> None:
+    if isinstance(order_index, int) and order_index > 0:
+        _add_tag_values_to_lookup(lookup, f"#:{order_index}")
+        _add_tag_values_to_lookup(lookup, f"@#:{order_index}")
+    for name, value in (columns or {}).items():
+        header = str(name or "").strip()
+        if not header or header == "#":
+            continue
+        text = str(value if value is not None else "").strip()
+        if not text:
+            continue
+        _add_tag_values_to_lookup(lookup, f"@{header}:{text}")
 
 
 def build_tag_value_lookup(
@@ -595,19 +766,25 @@ def _apply_tag_value_function(
     args: Sequence[str],
     *,
     lookup: Dict[str, List[str]],
+    order_index: Optional[int] = None,
 ) -> Optional[str]:
     func = str(name or "").strip().lower()
 
     resolved_values: list[str] = []
     unresolved_flags: list[bool] = []
     for arg in args:
-        rendered, unresolved = _replace_tag_value_placeholders(
+        rendered_arg, function_unresolved = _render_tag_value_function_templates(
             arg,
+            lookup=lookup,
+            order_index=order_index,
+        )
+        rendered, unresolved = _replace_tag_value_placeholders(
+            rendered_arg,
             lookup,
             preserve_unresolved=True,
         )
         resolved_values.append(_strip_tag_value_function_arg(rendered))
-        unresolved_flags.append(unresolved)
+        unresolved_flags.append(bool(unresolved or function_unresolved))
 
     aliases = tag_function_aliases()
     canonical = aliases.get(func)
@@ -690,6 +867,40 @@ def _apply_tag_value_function(
                 return None
             step_value = parsed_step
         return str(base_value + step_value)
+
+    if func in {"index", "row", "num"}:
+        if not isinstance(order_index, int) or order_index < 1:
+            return None
+        start = 1
+        step = 1
+        if resolved_values and str(resolved_values[0]).strip():
+            if unresolved_flags[0]:
+                return None
+            parsed_start = _coerce_tag_value_integer(resolved_values[0])
+            if parsed_start is None:
+                return None
+            start = parsed_start
+        if len(resolved_values) >= 2 and str(resolved_values[1]).strip():
+            if unresolved_flags[1]:
+                return None
+            parsed_step = _coerce_tag_value_integer(resolved_values[1])
+            if parsed_step is None:
+                return None
+            step = parsed_step
+        return str(start + (order_index - 1) * step)
+
+    if func in {"column", "col"}:
+        if len(resolved_values) != 1 or unresolved_flags[0]:
+            return None
+        header = str(resolved_values[0] or "").strip().lstrip("@")
+        if not header:
+            return None
+        if header == "#":
+            values = lookup.get("#") or []
+        else:
+            values = lookup.get(_normalize_tag_value_template_name(f"@{header}")) or []
+        text = str(values[0]).strip() if values else ""
+        return text or None
 
     if func in {"date", "formatdate", "datefmt"}:
         if not resolved_values or unresolved_flags[0]:
@@ -895,6 +1106,7 @@ def _render_tag_value_function_templates(
     value: Any,
     *,
     lookup: Dict[str, List[str]],
+    order_index: Optional[int] = None,
 ) -> tuple[str, bool]:
     text = str(value or "")
     unresolved = False
@@ -918,6 +1130,7 @@ def _render_tag_value_function_templates(
                     func_name,
                     func_args,
                     lookup=lookup,
+                    order_index=order_index,
                 )
             except TagFunctionError:
                 unresolved = True
@@ -947,6 +1160,7 @@ def render_tag_value_templates(
     *,
     existing_tags: Optional[Iterable[Any]] = None,
     result: Any = None,
+    row_index: Optional[int] = None,
 ) -> tuple[list[str], list[str]]:
     """Resolve ``#(namespace)`` placeholders and ``<transform(...)>`` functions.
 
@@ -961,6 +1175,8 @@ def render_tag_value_templates(
     - ``replace($title, old, new)``
     - ``regex($title, pattern, replacement)`` (``sub`` alias)
     - ``increment($episode, 1)`` (``inc`` / ``add``)
+    - ``index()`` / ``index(start, step)`` (``row`` / ``num``) current table row
+    - ``column(header)`` (``col``) displayed table cell; also ``$(#)`` and ``$(@Header)``
     - ``date($date, MM/DD/YYYY)``
     - ``if($season, s$season, )`` / ``if2(a, b, c)``
     - ``trim`` / ``left`` / ``right`` / ``cutleft`` / ``cutright``
@@ -969,6 +1185,8 @@ def render_tag_value_templates(
 
     entries: list[dict[str, Any]] = []
     lookup = build_tag_value_lookup(existing_tags, result=result)
+    order_index, table_columns = _table_order_context(result, row_index)
+    _inject_table_order_lookup(lookup, order_index, table_columns)
 
     for raw_tag in tags or []:
         text = str(raw_tag or "").strip()
@@ -1009,6 +1227,7 @@ def render_tag_value_templates(
             rendered, function_unresolved = _render_tag_value_function_templates(
                 rendered,
                 lookup=lookup,
+                order_index=order_index,
             )
             if function_unresolved:
                 continue

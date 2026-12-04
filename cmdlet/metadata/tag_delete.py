@@ -8,6 +8,7 @@ from SYS.item_accessors import set_field
 from SYS.payload_builders import extract_title_tag_value
 from SYS.result_publication import publish_result_table
 from .. import _shared as sh
+from .._tag_utils import tag_value_has_function
 
 Cmdlet = sh.Cmdlet
 CmdletArg = sh.CmdletArg
@@ -374,7 +375,7 @@ _DELETE_TAG_CMDLET = Cmdlet(
         "- Multiple tags can be comma-separated or space-separated.",
         "- Use #(namespace) inside a tag value to remove a derived tag, e.g. metadata -delete \"title:#(track) - #(series)\".",
         "- Angle-bracket transforms match metadata -add syntax, e.g. metadata -delete \"code:e<padding(00,#(episode))>\".",
-        "- Current documented transforms include padding, default, replace, regex, and increment.",
+        "- Current documented transforms include padding, default, replace, regex, increment, index, and column.",
         "- Template examples assume lowercase tag text; case transforms are intentionally not part of the documented syntax.",
         "- See docs/tag_template_syntax.md for recipe-style examples and the current shared template syntax.",
     ],
@@ -551,19 +552,27 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
 
     # Bucket: key = (store_name, sorted_tag_tuple) → list of (hash, item, path)
     bulk_groups: Dict[tuple[str, tuple[str, ...]], list[tuple[str, Any, str | None]]] = {}
-    items_needing_individual: list[tuple[Any, str, str | None, str]] = []
+    items_needing_individual: list[tuple[Any, str, str | None, str, int]] = []
 
     tags_has_namespace_wildcard = any(
         (isinstance(t, str) and ":" in t and not t.split(":", 1)[1].strip())
         for t in tags_arg
     )
     tags_has_template = any(
-        (isinstance(t, str) and ("$(" in t or "#(" in t or "`(" in t))
+        (
+            isinstance(t, str)
+            and (
+                "$(" in t
+                or "#(" in t
+                or "`(" in t
+                or tag_value_has_function(t)
+            )
+        )
         for t in tags_arg
     )
     needs_individual = tags_has_namespace_wildcard or tags_has_template
 
-    for item in items_to_process:
+    for batch_index, item in enumerate(items_to_process, 1):
         item_hash = (
             normalize_hash(override_hash)
             if override_hash else normalize_hash(get_field(item, "hash"))
@@ -588,7 +597,7 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
         # Namespace wildcards (e.g. "album:") and template tags (e.g. "title:#(track)")
         # need existing tags to expand — handle individually.
         if needs_individual:
-            items_needing_individual.append((item, item_hash, item_path, store_str))
+            items_needing_individual.append((item, item_hash, item_path, store_str, batch_index))
             continue
 
         tag_key = tuple(sorted(str(t).strip().lower() for t in tags_to_delete if str(t).strip()))
@@ -644,8 +653,16 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
                 pass
 
     # --- Individual dispatch (namespace wildcards) ---
-    for item, item_hash, item_path, store_str in items_needing_individual:
-        if _process_deletion(tags_arg, item_hash, item_path, store_str, config, result=item):
+    for item, item_hash, item_path, store_str, batch_index in items_needing_individual:
+        if _process_deletion(
+            tags_arg,
+            item_hash,
+            item_path,
+            store_str,
+            config,
+            result=item,
+            row_index=batch_index,
+        ):
             success_count += 1
             if is_last_stage:
                 display_items.append(item)
@@ -685,6 +702,7 @@ def _process_deletion(
     config: Dict[str,
                  Any],
     result: Any = None,
+    row_index: int | None = None,
 ) -> bool:
     """Helper to execute the deletion logic for a single target."""
 
@@ -746,6 +764,7 @@ def _process_deletion(
         tags,
         existing_tags=existing_tag_list,
         result=result,
+        row_index=row_index,
     )
     if unresolved_templates:
         log(
