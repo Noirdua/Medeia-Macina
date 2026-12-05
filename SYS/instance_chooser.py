@@ -68,6 +68,18 @@ def list_plugin_instance_names(plugin_name: str, config: Dict[str, Any]) -> List
     return filtered or names
 
 
+def with_sticky_instance(tokens: Sequence[str]) -> List[str]:
+    """Append the remembered instance when this command already names that plugin."""
+
+    plugin_name = _token_value(tokens, "-plugin", "--plugin")
+    if not plugin_name or stage_has_instance(tokens):
+        return [str(token) for token in (tokens or [])]
+    instance_name = _active_instance_for(plugin_name)
+    if not instance_name:
+        return [str(token) for token in (tokens or [])]
+    return _inject_instance(tokens, instance_name)
+
+
 def _inject_instance(tokens: Sequence[str], instance_name: str) -> List[str]:
     out = [str(t) for t in (tokens or [])]
     if stage_has_instance(out):
@@ -244,6 +256,8 @@ def first_unresolved_plugin(
         plugin_name = _token_value(stage, "-plugin", "--plugin")
         if not plugin_name or stage_has_instance(stage):
             continue
+        if _active_instance_for(plugin_name):
+            continue
         instances = list_plugin_instance_names(plugin_name, config)
         if len(instances) > 1:
             return plugin_name
@@ -314,6 +328,21 @@ def _publish_instance_table(
     return True
 
 
+def _active_instance_for(plugin_name: str) -> Optional[str]:
+    try:
+        from SYS import active_context
+
+        active_plugin = active_context.get_active_plugin()
+        active_instance = active_context.get_active_instance()
+    except Exception:
+        return None
+    if not active_instance or not active_plugin:
+        return None
+    if active_plugin.lower() != str(plugin_name or "").strip().lower():
+        return None
+    return active_instance
+
+
 def maybe_publish_instance_chooser(
     args: Sequence[str],
     config: Dict[str, Any],
@@ -324,6 +353,8 @@ def maybe_publish_instance_chooser(
     if not plugin_name:
         return False
     if stage_has_instance(args):
+        return False
+    if _active_instance_for(plugin_name):
         return False
     instances = list_plugin_instance_names(plugin_name, config)
     if len(instances) <= 1:

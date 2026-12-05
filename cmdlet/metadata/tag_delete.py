@@ -19,10 +19,7 @@ render_tag_value_templates = sh.render_tag_value_templates
 merge_sequences = sh.merge_sequences
 extract_tag_from_result = sh.extract_tag_from_result
 get_field = sh.get_field
-from SYS.logger import debug, log
-
-
-_DETAIL_PANEL_LIMIT = 9
+from SYS.logger import log
 
 
 def _matches_target(
@@ -225,6 +222,50 @@ def _refresh_result_table_tags(
             pass
     except Exception:
         pass
+
+
+_DELETED_TAGS: dict[int, list[str]] = {}
+
+
+def _remember_deleted_tags(item: Any, tags: Sequence[str]) -> None:
+    if item is None:
+        return
+    cleaned = [str(tag).strip() for tag in tags or [] if str(tag).strip()]
+    _DELETED_TAGS[id(item)] = cleaned
+
+
+def _deleted_tags_for(item: Any) -> list[str]:
+    return list(_DELETED_TAGS.get(id(item)) or [])
+
+
+def _format_tag_list(tags: Sequence[str], limit: int = 3) -> str:
+    cleaned = [str(tag).strip() for tag in tags or [] if str(tag).strip()]
+    if not cleaned:
+        return ""
+    shown = cleaned[:limit]
+    text = ", ".join(shown)
+    extra = len(cleaned) - len(shown)
+    if extra > 0:
+        text += f", +{extra} more"
+    return text
+
+
+def _result_table_for_deleted(items: Sequence[Any]) -> Any:
+    from SYS.result_table import Table
+
+    table = Table("Result")
+    for item in items:
+        row = table.add_row()
+        row.payload = item
+        title = get_field(item, "title") or get_field(item, "name") or ""
+        row.add_column("Title", str(title or ""))
+        row.add_column("Deleted", _format_tag_list(_deleted_tags_for(item), limit=4))
+        remaining = get_field(item, "tag") or []
+        if isinstance(remaining, str):
+            remaining = [remaining]
+        row.add_column("Tag", _format_tag_list(remaining))
+    setattr(table, "_items_added", True)
+    return table
 
 
 def _expand_namespace_delete_tags(tags: Sequence[str], existing_tags: Sequence[str]) -> list[str]:
@@ -487,6 +528,7 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
         getattr(stage_ctx, "is_last_stage", False)
     )
     display_items: list[Any] = []
+    _DELETED_TAGS.clear()
 
     # If we have TagItems and no args, we are deleting the tags themselves
     # If we have Files (or other objects) and args, we are deleting tags FROM those files
@@ -640,6 +682,8 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
             # Update in-memory tag list on each result
             old_tags = [str(t) for t in (get_field(item, "tag") or []) if t]
             new_tags = [t for t in old_tags if t.strip().casefold() not in delete_set]
+            removed = [t for t in old_tags if t.strip().casefold() in delete_set]
+            _remember_deleted_tags(item, removed or tag_list)
             _set_result_tags(item, new_tags)
             title_value = extract_title_tag_value(new_tags)
             if title_value:
@@ -675,15 +719,17 @@ def _run(result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
         if is_last_stage and display_items:
             try:
                 subject = display_items[0] if len(display_items) == 1 else list(display_items)
-                display_type = "item" if len(display_items) <= _DETAIL_PANEL_LIMIT else "custom"
                 sh.display_and_persist_items(
                     list(display_items),
                     title="Result",
                     subject=subject,
-                    display_type=display_type,
+                    display_type="custom",
+                    table=_result_table_for_deleted(display_items),
                 )
             except Exception:
                 pass
+            finally:
+                _DELETED_TAGS.clear()
 
             try:
                 if stage_ctx is not None:
@@ -775,6 +821,7 @@ def _process_deletion(
     tags = _expand_namespace_delete_tags(list(resolved_tags), existing_tag_list)
     if not tags:
         return False
+    _remember_deleted_tags(result, tags)
 
     # Safety: only block if this deletion would remove the final title tag
     title_tags = [

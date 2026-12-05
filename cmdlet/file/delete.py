@@ -7,7 +7,7 @@ import posixpath
 import sys
 from pathlib import Path
 
-from SYS.logger import debug, log
+from SYS.logger import log
 from PluginCore.registry import get_plugin, plugin_for_storage
 
 from .. import _shared as sh
@@ -183,7 +183,6 @@ class Delete_File(sh.Cmdlet):
             except Exception:
                 is_hydrus_store = False
         store_label = str(store) if store else "default"
-        hydrus_prefix = f"[hydrusnetwork:{store_label}]"
 
         # For Hydrus files, the target IS the hash
         if is_hydrus_store and not hash_hex_raw:
@@ -402,14 +401,6 @@ class Delete_File(sh.Cmdlet):
 
             if did_hydrus_delete:
                 hydrus_deleted = True
-                title_str = str(title_val).strip() if title_val else ""
-                if title_str:
-                    debug(
-                        f"{hydrus_prefix} Deleted title:{title_str} hash:{hash_hex}",
-                        file=sys.stderr,
-                    )
-                else:
-                    debug(f"{hydrus_prefix} Deleted hash:{hash_hex}", file=sys.stderr)
             else:
                 if not local_deleted:
                     if store:

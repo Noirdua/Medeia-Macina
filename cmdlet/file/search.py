@@ -244,6 +244,7 @@ class search_file(Cmdlet):
                 'Exclude: !(green thumbs) or !green (Hydrus uses -tag).',
                 "Multiple plugins: -plugin [ytdlp,soulseek] (one table, Plugin column).",
                 "Use -plugin with instance: to target a named plugin config.",
+                "Remembers the last -plugin/-instance; omit them to reuse. Clear with .plugin -clear-active.",
                 "URL search: url:* (any URL) or url:<value> (URL substring)",
                 "Extension search: ext:<value> (e.g., ext:png)",
                 "Hydrus-style extension: system:filetype = png",
@@ -1030,6 +1031,22 @@ class search_file(Cmdlet):
         query, system_predicates = parse_system_predicates(query)
         if system_predicates:
             query = " ".join([query or "*", *to_native_predicates(system_predicates)]).strip()
+
+        query_instance = None
+        if query:
+            query_match = _STORE_FILTER_RE.search(query)
+            if query_match:
+                query_instance = query_match.group(1).strip() or None
+        try:
+            from SYS import active_context
+
+            plugin_name, instance_name = active_context.resolve_search_target(
+                plugin_name,
+                instance_name,
+                query_instance,
+            )
+        except Exception:
+            pass
 
         if not plugin_name and instance_name and not storage_backend:
             storage_backend = instance_name

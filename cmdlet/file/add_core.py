@@ -149,6 +149,22 @@ class Add_File(Cmdlet):
         return normalized
 
     @staticmethod
+    def _fill_sticky_instance(parsed: Dict[str, Any]) -> None:
+        if not isinstance(parsed, dict) or str(parsed.get("instance") or "").strip():
+            return
+        plugin = str(parsed.get("plugin") or "").strip()
+        if not plugin:
+            return
+        try:
+            from SYS import active_context
+
+            instance = active_context.instance_for_plugin(plugin)
+        except Exception:
+            return
+        if instance:
+            parsed["instance"] = instance
+
+    @staticmethod
     def _wants_disk_fetch(parsed: Dict[str, Any], result: Any) -> bool:
         plugin = Add_File._normalize_plugin_key(parsed.get("plugin"))
         if plugin and plugin != "local":
@@ -172,6 +188,7 @@ class Add_File(Cmdlet):
     def run(self, result: Any, args: Sequence[str], config: Dict[str, Any]) -> int:
         """Main execution entry point."""
         parsed = parse_cmdlet_args(args, self)
+        self._fill_sticky_instance(parsed)
         if self._wants_disk_fetch(parsed, result):
             from cmdlet.file.download import CMDLET as download_cmdlet
 
@@ -842,6 +859,7 @@ class Add_File(Cmdlet):
 
         try:
             parsed = parse_cmdlet_args(args, CMDLET)
+            Add_File._fill_sticky_instance(parsed)
         except Exception as exc:
             return f"Pipeline error: invalid add-file arguments: {exc}"
 
@@ -1051,7 +1069,25 @@ class Add_File(Cmdlet):
 
     @staticmethod
     def _hydrus_has_local_file(meta: Dict[str, Any]) -> bool:
-        return meta.get("file_id") is not None
+        if not isinstance(meta, dict) or meta.get("file_id") is None:
+            return False
+        if meta.get("is_trashed") or meta.get("is_deleted"):
+            return False
+        services = meta.get("file_services")
+        if isinstance(services, dict):
+            current = services.get("current")
+            if isinstance(current, dict):
+                trash_key = "7472617368"
+                return any(
+                    bool(value) and str(key).strip().lower() != trash_key
+                    for key, value in current.items()
+                )
+            if isinstance(current, list):
+                return len(current) > 0
+            return False
+        if "is_local" in meta:
+            return bool(meta.get("is_local"))
+        return False
 
     @staticmethod
     def _hydrus_availability_error(

@@ -80,6 +80,7 @@ class File(Cmdlet):
                 "- @N | file -add -path DIR saves the row to disk. @N | file -add -plugin hydrusnetwork ingests into an instance.",
                 "- file -download is the fetch/scrape engine; piped -add -path uses it.",
                 "- Prefer: file -search|-add|-delete|... then options (-plugin, -query, ...).",
+                "- Last -plugin/-instance is remembered; omit it to reuse. Clear with .plugin -clear-active.",
                 '- Limit via -query field: -query \"cats limit:30\" (not -limit).',
                 "- Bare -query still runs file -search.",
                 "- Examples:",
@@ -197,11 +198,21 @@ class File(Cmdlet):
                 log(f"file: conflicting actions ({rendered}); choose exactly one", file=sys.stderr)
             return 1
 
+        chooser_args = args
+        if action != "search":
+            try:
+                from SYS.instance_chooser import with_sticky_instance
+
+                passthrough_args = with_sticky_instance(passthrough_args)
+                chooser_args = with_sticky_instance(args)
+            except Exception:
+                chooser_args = args
+
         if action in self._PLUGIN_SCOPED_ACTIONS and action != "search":
             try:
                 from SYS.instance_chooser import maybe_publish_instance_chooser
 
-                if maybe_publish_instance_chooser(args, config, command="file"):
+                if maybe_publish_instance_chooser(chooser_args, config, command="file"):
                     return 0
             except Exception:
                 pass

@@ -473,4 +473,17 @@ def parse_cmdlet_args(
             except Exception:
                 result[canonical_name] = val
 
+    declares_plugin = "plugin" in arg_spec_by_canonical
+    declares_instance = "instance" in arg_spec_by_canonical
+    if declares_plugin or declares_instance:
+        explicit_plugin = result.get("plugin") if declares_plugin else None
+        explicit_instance = result.get("instance") if declares_instance else None
+        if str(explicit_plugin or "").strip() or str(explicit_instance or "").strip():
+            try:
+                from SYS import active_context
+
+                active_context.remember_explicit(explicit_plugin, explicit_instance)
+            except Exception:
+                pass
+
     return result

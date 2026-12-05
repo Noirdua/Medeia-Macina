@@ -38,6 +38,12 @@ CMDLET = Cmdlet(
         ),
         CmdletArg("-orphans", type="flag", description="With -remove: drop config for plugins that are not installed"),
         CmdletArg("-files", type="flag", description="With -remove: also delete the plugin folder"),
+        CmdletArg("-active", type="flag", description="Show the remembered -plugin/-instance used when flags are omitted"),
+        CmdletArg("-clear-active", type="flag", description="Forget the remembered -plugin/-instance"),
+    ],
+    detail=[
+        "-active shows the remembered -plugin/-instance used when a command omits them.",
+        "-clear-active forgets it so plugin commands fall back to their defaults.",
     ],
 )
 
@@ -396,8 +402,28 @@ def _plugin_health(name: str, config: Dict[str, Any]) -> str:
     return "; ".join(notes)
 
 
+def _run_active(*, clear: bool) -> int:
+    from SYS import active_context
+    from SYS.logger import status_panel
+
+    if clear:
+        active_context.clear_active()
+    status_panel(
+        "Active plugin",
+        [
+            ("plugin", active_context.get_active_plugin() or "(none)"),
+            ("instance", active_context.get_active_instance() or "(none)"),
+        ],
+    )
+    return 0
+
+
 def _run(result: Any, args: List[str], config: Dict[str, Any]) -> int:
     names = _merge_names(_positional_names(args), _names_from_result(result))
+    if _flag(args, "-clear-active", "--clear-active"):
+        return _run_active(clear=True)
+    if _flag(args, "-active", "--active"):
+        return _run_active(clear=False)
     if _flag(args, "-remove", "--remove", "-uninstall", "--uninstall"):
         return _run_remove(names, list(args), config)
     if _flag(args, "-source", "--source") and not _flag(args, "-add", "--add", "-install", "--install", "-available", "--available"):

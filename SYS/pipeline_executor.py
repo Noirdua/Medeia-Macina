@@ -2081,10 +2081,16 @@ class PipelineExecutor:
 
             try:
                 from SYS.instance_chooser import (
+                    _stage_searches_all_instances,
                     maybe_publish_pipeline_instance_chooser,
                     store_pipeline_target_instances,
+                    with_sticky_instance,
                 )
 
+                stages = [
+                    stage if _stage_searches_all_instances(stage) else with_sticky_instance(stage)
+                    for stage in stages
+                ]
                 if maybe_publish_pipeline_instance_chooser(stages, config):
                     pipeline_status = "paused_selection"
                     return self._exit_code(pipeline_status)

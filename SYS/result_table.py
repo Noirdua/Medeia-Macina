@@ -12,7 +12,7 @@ Features:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from typing import Any, Dict, List, Optional, Callable, Sequence, Set, Tuple
 from pathlib import Path
 from urllib.parse import urlparse
@@ -606,6 +606,18 @@ def _as_dict(item: Any) -> Optional[Dict[str, Any]]:
     try:
         if hasattr(item, "__dict__"):
             return dict(getattr(item, "__dict__"))
+        if is_dataclass(item) and not isinstance(item, type):
+            from dataclasses import asdict
+
+            return asdict(item)
+        slots = getattr(type(item), "__slots__", None)
+        if slots:
+            names = (slots,) if isinstance(slots, str) else tuple(slots)
+            return {
+                name: getattr(item, name)
+                for name in names
+                if hasattr(item, name)
+            }
     except Exception:
         logger.exception("Failed to convert %s to dict in _as_dict", type(item))
         return None
