@@ -43,7 +43,30 @@ def get_thread_stream():
 def set_debug(enabled: bool) -> None:
     """Enable or disable debug logging."""
     global _DEBUG_ENABLED
-    _DEBUG_ENABLED = enabled
+    _DEBUG_ENABLED = bool(enabled)
+
+
+def debug_enabled_from_config(config: Any = None) -> bool:
+    """Read the live debug flag. String values like ``\"false\"`` are not truthy."""
+    if not isinstance(config, dict):
+        try:
+            from SYS.config import load_config
+
+            config = load_config(emit_summary=False)
+        except Exception:
+            config = {}
+    try:
+        from SYS.utils import coerce_bool
+    except Exception:
+        return bool(isinstance(config, dict) and config.get("debug") is True)
+    return coerce_bool(config.get("debug") if isinstance(config, dict) else None, False)
+
+
+def sync_debug_from_config(config: Any = None) -> bool:
+    """Apply the current config debug flag. Call after a config save or before a command."""
+    enabled = debug_enabled_from_config(config)
+    set_debug(enabled)
+    return enabled
 
 
 def is_debug_enabled() -> bool:

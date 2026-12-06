@@ -1961,8 +1961,9 @@ class PipelineExecutor:
 
         try:
             try:
-                from SYS.logger import debug_panel
+                from SYS.logger import debug_panel, sync_debug_from_config
 
+                sync_debug_from_config(self._load_config())
                 debug_panel(
                     "Pipeline execution",
                     [

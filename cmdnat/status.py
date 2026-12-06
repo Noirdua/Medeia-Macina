@@ -5,7 +5,6 @@ from typing import Any, Dict, List
 from SYS.cmdlet_spec import Cmdlet
 from SYS import pipeline as ctx
 from SYS.result_table import Table
-from SYS.logger import set_debug
 from cmdnat._status_shared import (
     add_startup_check as _add_startup_check,
     collect_plugin_startup_checks as _collect_plugin_startup_checks,
@@ -29,7 +28,9 @@ def _run(result: Any, args: List[str], config: Dict[str, Any]) -> int:
     try:
         # Ensure global debug state follows config so HTTPClient and other helpers
         # emit debug-level information during the status check.
-        set_debug(debug_enabled)
+        from SYS.logger import sync_debug_from_config
+
+        debug_enabled = sync_debug_from_config(config)
     except Exception:
         pass
     _add_startup_check(startup_table, "ENABLED" if debug_enabled else "DISABLED", "DEBUGGING")

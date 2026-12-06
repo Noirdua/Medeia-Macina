@@ -1486,6 +1486,13 @@ def save_config(config: Dict[str, Any]) -> int:
 
             _maybe_checkpoint_wal()
 
+            try:
+                from SYS.logger import sync_debug_from_config
+
+                sync_debug_from_config(_CONFIG_CACHE if isinstance(_CONFIG_CACHE, dict) else config)
+            except Exception:
+                pass
+
             # Forensics disabled: audit/logs/backups removed to keep save lean.
             break
         except sqlite3.OperationalError as exc:

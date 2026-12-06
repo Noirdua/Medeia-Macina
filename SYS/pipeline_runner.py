@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from CLI import ConfigLoader
 from SYS import pipeline as ctx
-from SYS.logger import debug, set_debug
+from SYS.logger import debug
 from SYS.pipeline import PipelineExecutor
 from SYS.result_table import Table
 from SYS.rich_display import capture_rich_output
@@ -145,7 +145,9 @@ class PipelineRunner:
 
         config = self._config_loader.load()
         try:
-            set_debug(bool(config.get("debug", False)))
+            from SYS.logger import sync_debug_from_config
+
+            sync_debug_from_config(config)
         except Exception:
             debug(traceback.format_exc())
 

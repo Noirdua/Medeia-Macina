@@ -52,7 +52,7 @@ def _install_rich_traceback(*, show_locals: bool = False) -> None:
 # Default to Rich tracebacks for the whole process.
 _install_rich_traceback(show_locals=False)
 
-from SYS.logger import debug, set_debug
+from SYS.logger import debug, sync_debug_from_config
 from SYS.repl_queue import clear_repl_state, pop_repl_commands, touch_repl_state
 from SYS.cmdlet_catalog import list_cmdlet_names
 from SYS.config import load_config
@@ -377,8 +377,7 @@ class CLI:
             from SYS import pipeline as ctx
 
             config = self._config_loader.load()
-            debug_enabled = bool(config.get("debug", False))
-            set_debug(debug_enabled)
+            debug_enabled = sync_debug_from_config(config)
 
             if seeds_json:
                 try:
@@ -471,14 +470,9 @@ class CLI:
             pass
         try:
             config = self._config_loader.load()
-            debug_enabled = bool(config.get("debug",
-                                            False)
-                                 ) if isinstance(config,
-                                                 dict) else False
+            debug_enabled = sync_debug_from_config(config if isinstance(config, dict) else None)
         except Exception:
             debug_enabled = False
-
-        set_debug(debug_enabled)
         _install_rich_traceback(show_locals=debug_enabled)
 
         self.build_app()()
@@ -569,8 +563,7 @@ class CLI:
             )
 
         config = self._config_loader.load()
-        debug_enabled = bool(config.get("debug", False))
-        set_debug(debug_enabled)
+        debug_enabled = sync_debug_from_config(config)
         _install_rich_traceback(show_locals=debug_enabled)
         _add_startup_check("ENABLED" if debug_enabled else "DISABLED", "DEBUGGING")
 
