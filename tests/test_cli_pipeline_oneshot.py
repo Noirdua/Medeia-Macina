@@ -29,7 +29,9 @@ def test_cli_py_is_executable_entrypoint() -> None:
 def test_invalid_metadata_json_fails() -> None:
     result = _run("pipeline", "--pipeline", ".help", "--metadata-json", "{not json")
     assert result.returncode == 1
-    assert "metadata JSON" in result.stderr
+    # one-shot runs send all output to Log/medeia-oneshot-*.log
+    logs = sorted((ROOT / "Log").glob("medeia-oneshot-*.log"), key=lambda p: p.stat().st_mtime)
+    assert "metadata JSON" in logs[-1].read_text(encoding="utf-8")
 
 
 def test_metadata_run_reports_failure_exit_code() -> None:
