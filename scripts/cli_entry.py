@@ -167,6 +167,203 @@ def _run_cli(clean_args: List[str]) -> int:
 
 
 
+# ---------------------------------------------------------------------------
+# One-shot mode (`pipeline --metadata-json ...`, launched by the mpv plugin
+# when no REPL is running). Every run writes Log/medeia-oneshot-<ts>.log plus a
+# matching .status.json, never touches a terminal, has a watchdog, and always
+# reports a `completed` event back to mpv so its overlay cannot get stuck.
+# ---------------------------------------------------------------------------
+
+_ONESHOT_DEFAULT_TIMEOUT = 600.0
+_ONESHOT_KEEP_LOGS = 25
+
+
+def _is_oneshot(args: List[str]) -> bool:
+    if "pipeline" not in args:
+        return False
+    return any(a in ("--metadata-json", "-m") or a.startswith("--metadata-json=") for a in args)
+
+
+def _oneshot_metadata(args: List[str]) -> dict:
+    import json
+
+    raw = None
+    for i, a in enumerate(args):
+        if a in ("--metadata-json", "-m") and i + 1 < len(args):
+            raw = args[i + 1]
+        elif a.startswith("--metadata-json="):
+            raw = a.split("=", 1)[1]
+    try:
+        data = json.loads(raw) if raw else {}
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _oneshot_pipeline_text(args: List[str]) -> str:
+    for i, a in enumerate(args):
+        if a in ("--pipeline", "-p") and i + 1 < len(args):
+            return args[i + 1]
+    return ""
+
+
+def _oneshot_write_status(path: Path, payload: dict) -> None:
+    import json
+
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except Exception:
+        pass
+
+
+def _oneshot_prune(log_dir: Path) -> None:
+    try:
+        logs = sorted(log_dir.glob("medeia-oneshot-*.log"))
+        for old in logs[:-_ONESHOT_KEEP_LOGS]:
+            for victim in (old, old.with_suffix(".status.json")):
+                try:
+                    victim.unlink()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def _oneshot_tail_error(log_path: Path) -> str:
+    try:
+        lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    except Exception:
+        return ""
+    skip = ("====", "command:", "python:", "cwd:", "root:", "started:", "argv:", "exit code:")
+    for ln in reversed(lines):
+        ln = ln.strip("│ ")
+        if ln and not ln.lower().startswith(skip) and not set(ln) <= set("-=+|─╭╮╰╯ "):
+            return ln[:200]
+    return ""
+
+
+def _run_oneshot(clean_args: List[str], root: Path) -> int:
+    import io
+    import threading
+    import time
+    import traceback
+
+    os.environ.setdefault("MM_ROOT", str(root))  # medios.db must not depend on cwd
+    os.environ["MM_NO_RICH_LIVE"] = "1"  # no Live/cursor control; output goes to a file
+
+    log_dir = root / "Log"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-%d" % os.getpid()
+    log_path = log_dir / ("medeia-oneshot-%s.log" % stamp)
+    status_path = log_path.with_suffix(".status.json")
+    metadata = _oneshot_metadata(clean_args)
+    command_text = _oneshot_pipeline_text(clean_args)
+
+    log_fh = None
+    try:
+        log_fh = open(log_path, "w", encoding="utf-8", errors="replace", buffering=1)
+    except Exception:
+        log_fh = None
+    if log_fh is not None:
+        try:  # route C-level/child output too
+            os.dup2(log_fh.fileno(), 1)
+            os.dup2(log_fh.fileno(), 2)
+        except Exception:
+            pass
+        sys.stdout = log_fh
+        sys.stderr = log_fh
+    # Never report a terminal (Windows reports NUL as one) and never block on stdin.
+    sys.stdin = io.StringIO("")
+
+    log_ref = "Log/" + log_path.name
+    print("==== medeia one-shot ====")
+    print("started: " + time.strftime("%Y-%m-%d %H:%M:%S"))
+    print("command: " + command_text)
+    print("python: " + str(sys.executable))
+    print("cwd: " + str(Path.cwd()))
+    print("root: " + str(root))
+    print("argv: " + repr([a for a in clean_args if not a.startswith("{")]))
+    print("========================", flush=True)
+
+    state = {"done": False}
+    _oneshot_write_status(status_path, {"state": "running", "pid": os.getpid(), "log": str(log_path)})
+
+    def _report(code: int, error: str) -> None:
+        """Send the completed event (once) and write the final status file."""
+        if state["done"]:
+            return
+        state["done"] = True
+        try:
+            import CLI as _cli  # type: ignore
+
+            if not getattr(_cli, "MPV_COMPLETION_SENT", False):
+                err = "" if code == 0 else ((error or "failed") + " (see " + log_ref + ")")
+                _cli._notify_mpv_completion(
+                    metadata,
+                    {
+                        "status": "completed" if code == 0 else "failed",
+                        "success": code == 0,
+                        "error": err,
+                        "command_text": command_text,
+                    },
+                )
+        except Exception:
+            traceback.print_exc()
+        _oneshot_write_status(
+            status_path,
+            {"state": "completed" if code == 0 else "failed", "exit_code": code, "error": error, "log": str(log_path)},
+        )
+
+    try:
+        timeout = float(os.environ.get("MM_ONESHOT_TIMEOUT") or _ONESHOT_DEFAULT_TIMEOUT)
+    except Exception:
+        timeout = _ONESHOT_DEFAULT_TIMEOUT
+
+    def _watchdog() -> None:
+        print("\nERROR: one-shot run exceeded %.0fs; aborting" % timeout, flush=True)
+        try:
+            for tid, frame in sys._current_frames().items():
+                print("--- thread %s ---" % tid)
+                traceback.print_stack(frame, file=sys.stdout)
+        except Exception:
+            pass
+        _report(124, "timed out after %.0fs" % timeout)
+        try:
+            sys.stdout.flush()
+        finally:
+            os._exit(124)
+
+    timer = threading.Timer(timeout, _watchdog)
+    timer.daemon = True
+    timer.start()
+
+    code = 1
+    error = ""
+    try:
+        code = _run_cli(clean_args)
+    except BaseException as exc:  # noqa: BLE001 - last line of defence
+        code = 1
+        error = "%s: %s" % (type(exc).__name__, exc)
+        traceback.print_exc()
+    finally:
+        timer.cancel()
+        if code and not error:
+            error = _oneshot_tail_error(log_path)
+        print("exit code: %s" % code, flush=True)
+        _report(code, error)
+        _oneshot_prune(log_dir)
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+    return code
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Entry point for console_scripts.
 
@@ -176,6 +373,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = list(argv) if argv is not None else list(sys.argv[1:])
 
     clean_args = _strip_mode_args(args)
+
+    # The repo root must win on sys.path before anything from SYS/CLI is
+    # imported, otherwise a `pip install -e` of another checkout is used.
+    repo_root = _ensure_repo_root_on_sys_path()
+
+    if _is_oneshot(clean_args):
+        return _run_oneshot(clean_args, repo_root or Path(__file__).resolve().parents[1])
 
     # Early environment sanity check to detect urllib3/urllib3-future conflicts.
     # When a broken urllib3 is detected we print an actionable message and

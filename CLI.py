@@ -246,7 +246,12 @@ def _build_mpv_progress_callback(metadata: Dict[str, Any]) -> Optional[Any]:
     return emit
 
 
+MPV_COMPLETION_SENT = False
+
+
 def _notify_mpv_completion(metadata: Dict[str, Any], execution_result: Dict[str, Any]) -> bool:
+    global MPV_COMPLETION_SENT
+    MPV_COMPLETION_SENT = True
     callback_sent = _notify_mpv_callback(metadata, execution_result)
 
     notify = metadata.get("mpv_notify") if isinstance(metadata, dict) else None
