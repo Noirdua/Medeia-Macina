@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Sequence, Tuple, List
 from pathlib import Path
 import sys
+import os
 import re
 import shutil
 from urllib.parse import urlparse
@@ -132,7 +133,26 @@ class Add_File(Cmdlet):
             ],
             exec=self.run,
         )
+        # A bare positional is the source file: `file -add -plugin hydrusnetwork
+        # -instance "rpi" "C:\shot.png"`. Without this it filled the first
+        # declared argument (`plugin`) and overwrote -plugin.
+        self.positional = ["path"]
         self.register()
+
+    @staticmethod
+    def _normalize_windows_source_path(value: Any) -> Any:
+        """Collapse doubled backslashes in a Windows drive path.
+
+        The mpv Lua script escapes backslashes POSIX-style (``C:\\Users``), but
+        the tokenizer keeps backslashes literal on Windows, so the path arrives
+        with doubled separators. UNC paths (leading ``\\\\``) are left alone.
+        """
+        if os.name != "nt" or not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not re.match(r"^[A-Za-z]:[\\/]", text) or "\\\\" not in text:
+            return value
+        return re.sub(r"\\{2,}", lambda _m: "\\", text)
 
     @staticmethod
     def _normalize_plugin_key(value: Optional[Any]) -> Optional[str]:
@@ -189,6 +209,8 @@ class Add_File(Cmdlet):
         """Main execution entry point."""
         parsed = parse_cmdlet_args(args, self)
         self._fill_sticky_instance(parsed)
+        if parsed.get("path"):
+            parsed["path"] = Add_File._normalize_windows_source_path(parsed.get("path"))
         if self._wants_disk_fetch(parsed, result):
             from cmdlet.file.download import CMDLET as download_cmdlet
 
@@ -860,6 +882,8 @@ class Add_File(Cmdlet):
         try:
             parsed = parse_cmdlet_args(args, CMDLET)
             Add_File._fill_sticky_instance(parsed)
+            if parsed.get("path"):
+                parsed["path"] = Add_File._normalize_windows_source_path(parsed.get("path"))
         except Exception as exc:
             return f"Pipeline error: invalid add-file arguments: {exc}"
 

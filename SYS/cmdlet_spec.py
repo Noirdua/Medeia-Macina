@@ -222,6 +222,9 @@ class Cmdlet:
     detail: List[str] = field(default_factory=list)
     examples: List[str] = field(default_factory=list)
     exec: Optional[Callable[[Any, Sequence[str], Dict[str, Any]], int]] = field(default=None)
+    # Argument names (in order) that bare positional tokens fill. None keeps the
+    # default: every argument whose name has no leading "-" is positional.
+    positional: Optional[List[str]] = None
 
     def _collect_names(self) -> List[str]:
         names: List[str] = []
@@ -288,6 +291,7 @@ def parse_cmdlet_args(
 
     arg_specs: List[Any] = list(arg_specs_raw)
     positional_args: List[CmdletArg] = []
+    positional_names = getattr(cmdlet_spec, "positional", None)
     query_mapped_args: List[CmdletArg] = []
 
     arg_spec_map: Dict[str, str] = {}
@@ -316,7 +320,10 @@ def parse_cmdlet_args(
 
         arg_spec_by_canonical[canonical_key] = spec
 
-        if "-" not in name_str:
+        if positional_names is None:
+            if "-" not in name_str:
+                positional_args.append(spec)
+        elif canonical_key in {str(n).lstrip("-").lower() for n in positional_names}:
             positional_args.append(spec)
 
         arg_spec_map[canonical_key] = canonical_name
@@ -326,6 +333,12 @@ def parse_cmdlet_args(
         except Exception:
             arg_spec_map[f"-{canonical_name}".lower()] = canonical_name
             arg_spec_map[f"--{canonical_name}".lower()] = canonical_name
+
+    if positional_names is not None:
+        order = [str(n).lstrip("-").lower() for n in positional_names]
+        positional_args.sort(
+            key=lambda spec: order.index(str(getattr(spec, "name", "")).lstrip("-").lower())
+        )
 
     query_only_flag_map: Dict[str, str] = {}
     for spec in query_mapped_args:
