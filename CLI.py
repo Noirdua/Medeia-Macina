@@ -331,6 +331,90 @@ class CLI:
             raise typer.Exit(code=code)
         return code
 
+    def _run_tokens_with_mpv_metadata(
+        self,
+        command_text: str,
+        tokens: List[str],
+        metadata: Dict[str, Any],
+    ) -> int:
+        """Run tokens like a queued REPL command: same mpv progress/OSD hooks.
+
+        Used by one-shot `pipeline --metadata-json` so mpv can run a command
+        without a REPL and still see started/progress/completed events.
+        """
+        pipeline_ctx = None
+        try:
+            from SYS import pipeline as ctx
+
+            ctx.set_current_command_text(command_text)
+            if hasattr(ctx, "set_progress_event_callback"):
+                ctx.set_progress_event_callback(_build_mpv_progress_callback(metadata))
+            pipeline_ctx = ctx
+        except Exception:
+            pipeline_ctx = None
+
+        try:
+            _send_mpv_callback_event(
+                metadata,
+                {
+                    "phase": "started",
+                    "event": "command-started",
+                    "command_text": command_text,
+                },
+            )
+        except Exception:
+            pass
+
+        code = 0
+        execution_result: Dict[str, Any] = {
+            "status": "completed",
+            "success": True,
+            "error": "",
+            "command_text": command_text,
+        }
+        try:
+            code = int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
+        except typer.Exit as exc:
+            code = int(getattr(exc, "exit_code", 1) or 0)
+        except SystemExit as exc:
+            code = int(exc.code or 0) if isinstance(exc.code, int) else 1
+        except Exception as exc:
+            code = 1
+            print(f"Error: {exc}", file=sys.stderr)
+            execution_result = {
+                "status": "failed",
+                "success": False,
+                "error": str(exc),
+                "command_text": command_text,
+            }
+        finally:
+            if pipeline_ctx is not None and hasattr(pipeline_ctx, "get_last_execution_result"):
+                try:
+                    latest = pipeline_ctx.get_last_execution_result()
+                    if isinstance(latest, dict) and latest:
+                        execution_result = latest
+                except Exception:
+                    pass
+            if code and execution_result.get("success", True):
+                execution_result = {
+                    **execution_result,
+                    "status": "failed",
+                    "success": False,
+                    "error": str(execution_result.get("error") or f"exit code {code}"),
+                }
+            try:
+                _notify_mpv_completion(metadata, execution_result)
+            except Exception:
+                pass
+            if pipeline_ctx is not None:
+                try:
+                    pipeline_ctx.clear_current_command_text()
+                    if hasattr(pipeline_ctx, "set_progress_event_callback"):
+                        pipeline_ctx.set_progress_event_callback(None)
+                except Exception:
+                    pass
+        return code
+
     @staticmethod
     def parse_selection_syntax(token: str) -> Optional[List[int]]:
         return SelectionSyntax.parse(token)
@@ -373,6 +457,16 @@ class CLI:
                 "-s",
                 help="JSON string of seed items"
             ),
+            metadata_json: Optional[str] = typer.Option(
+                None,
+                "--metadata-json",
+                "-m",
+                help=(
+                    "JSON object with the same metadata a queued REPL command carries "
+                    "(mpv_callback / mpv_notify / kind) so one-shot runs report "
+                    "progress and the result back to mpv"
+                ),
+            ),
         ) -> None:
             from SYS import pipeline as ctx
 
@@ -411,7 +505,24 @@ class CLI:
 
             if not tokens:
                 raise typer.Exit(code=1)
-            self._run_tokens(tokens, exit_on_error=True)
+
+            metadata: Optional[Dict[str, Any]] = None
+            if metadata_json:
+                try:
+                    parsed_metadata = json.loads(metadata_json)
+                except Exception as exc:
+                    print(f"Error parsing metadata JSON: {exc}", file=sys.stderr)
+                    raise typer.Exit(code=1)
+                if isinstance(parsed_metadata, dict) and parsed_metadata:
+                    metadata = parsed_metadata
+
+            if metadata is None:
+                self._run_tokens(tokens, exit_on_error=True)
+                return
+
+            raise typer.Exit(
+                code=self._run_tokens_with_mpv_metadata(command, tokens, metadata)
+            )
 
         @app.command("repl")
         def repl() -> None:
@@ -1128,3 +1239,19 @@ class CLI:
                 clear_repl_state(self.ROOT)
             except Exception:
                 pass
+
+
+if __name__ == "__main__":
+    # `python CLI.py ...` (used by the mpv plugin's one-shot fallback and by
+    # anything that spawns the CLI by path) goes through the same entry point
+    # as the `mm` / `medeia` console scripts.
+    import os as _os
+
+    # pythonw.exe / detached spawns can start with no stdout/stderr at all.
+    for _stream_name in ("stdout", "stderr"):
+        if getattr(sys, _stream_name, None) is None:
+            setattr(sys, _stream_name, open(_os.devnull, "w", encoding="utf-8"))
+
+    from scripts.cli_entry import main as _cli_main
+
+    raise SystemExit(_cli_main())
