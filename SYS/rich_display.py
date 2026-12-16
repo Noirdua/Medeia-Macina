@@ -199,8 +199,9 @@ def present_selector_table(
         except Exception:
             pass
     try:
-        stdout_console().print()
-        stdout_console().print(table)
+        with suspend_live_output():
+            stdout_console().print()
+            stdout_console().print(table)
     except Exception:
         pass
 
@@ -224,6 +225,25 @@ def console_for(file: Any) -> Any:
         return _STDERR_CONSOLE
     from rich.console import Console
     return Console(file=file)
+
+
+@contextlib.contextmanager
+def suspend_live_output() -> Iterator[None]:
+    """Pause any active Rich Live pipeline progress around direct console output."""
+    cm: Any = None
+    try:
+        from SYS import pipeline as _pipeline_ctx
+
+        suspend = getattr(_pipeline_ctx, "suspend_live_progress", None)
+        candidate = suspend() if callable(suspend) else None
+        if candidate is not None and hasattr(candidate, "__enter__") and hasattr(candidate, "__exit__"):
+            cm = candidate
+    except Exception:
+        cm = None
+    if cm is None:
+        cm = contextlib.nullcontext()
+    with cm:
+        yield
 
 
 def rprint(renderable: Any = "", *, file: TextIO | None = None) -> None:
@@ -321,8 +341,9 @@ def show_plugin_config_panel(
         padding=(1, 2)
     )
     
-    stdout_console().print()
-    stdout_console().print(panel)
+    with suspend_live_output():
+        stdout_console().print()
+        stdout_console().print(panel)
 
 
 def show_no_search_plugins_panel() -> None:
@@ -344,8 +365,9 @@ def show_no_search_plugins_panel() -> None:
         border_style="yellow",
         padding=(1, 2),
     )
-    stdout_console().print()
-    stdout_console().print(panel)
+    with suspend_live_output():
+        stdout_console().print()
+        stdout_console().print(panel)
 
 
 def show_store_config_panel(
@@ -381,8 +403,9 @@ def show_store_config_panel(
         border_style="yellow",
         padding=(1, 2),
     )
-    stdout_console().print()
-    stdout_console().print(panel)
+    with suspend_live_output():
+        stdout_console().print()
+        stdout_console().print(panel)
 
 
 def show_available_plugins_panel(plugin_names: List[str]) -> None:
@@ -415,8 +438,9 @@ def show_available_plugins_panel(plugin_names: List[str]) -> None:
         padding=(1, 2)
     )
     
-    stdout_console().print()
-    stdout_console().print(panel)
+    with suspend_live_output():
+        stdout_console().print()
+        stdout_console().print(panel)
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff"}
@@ -529,7 +553,8 @@ def render_item_details_panel(item: Dict[str, Any], *, title: Optional[str] = No
     # as that would include the (empty) results panel.
     # Actually, let's just use to_rich and print it.
     
-    stdout_console().print()
-    stdout_console().print(view.to_rich())
+    with suspend_live_output():
+        stdout_console().print()
+        stdout_console().print(view.to_rich())
 
 

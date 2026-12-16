@@ -206,6 +206,10 @@ def status_panel(
     """
     target_file = file if file is not None else sys.stdout
     try:
+        from SYS.rich_display import suspend_live_output
+    except Exception:
+        from contextlib import nullcontext as suspend_live_output
+    try:
         from rich.table import Table as RichTable
         from SYS.result_table import theme_styles, themed_panel
 
@@ -218,13 +222,15 @@ def status_panel(
                 grid.add_row(str(key), str(val))
             except Exception:
                 grid.add_row(str(key), "<unprintable>")
-        _console_for(target_file).print(
-            themed_panel(grid, title=str(title or "Status"), expand=False)
-        )
+        with suspend_live_output():
+            _console_for(target_file).print(
+                themed_panel(grid, title=str(title or "Status"), expand=False)
+            )
     except Exception:
-        _console_for(target_file).print(
-            f"{title}: " + "; ".join(f"{k}={v}" for k, v in rows)
-        )
+        with suspend_live_output():
+            _console_for(target_file).print(
+                f"{title}: " + "; ".join(f"{k}={v}" for k, v in rows)
+            )
 
 
 def error_panel(
@@ -235,6 +241,10 @@ def error_panel(
 ) -> None:
     """Render a red Error panel for user-facing failures."""
     target_file = file if file is not None else sys.stderr
+    try:
+        from SYS.rich_display import suspend_live_output
+    except Exception:
+        from contextlib import nullcontext as suspend_live_output
     try:
         from rich.panel import Panel
         from rich.table import Table as RichTable
@@ -249,18 +259,20 @@ def error_panel(
                 grid.add_row(str(key), str(val))
             except Exception:
                 grid.add_row(str(key), "<unprintable>")
-        _console_for(target_file).print(
-            Panel(
-                grid,
-                title=str(title or "Error"),
-                border_style="red",
-                expand=False,
+        with suspend_live_output():
+            _console_for(target_file).print(
+                Panel(
+                    grid,
+                    title=str(title or "Error"),
+                    border_style="red",
+                    expand=False,
+                )
             )
-        )
     except Exception:
-        _console_for(target_file).print(
-            f"{title}: " + "; ".join(f"{k}={v}" for k, v in rows)
-        )
+        with suspend_live_output():
+            _console_for(target_file).print(
+                f"{title}: " + "; ".join(f"{k}={v}" for k, v in rows)
+            )
 
 
 def debug(*args, **kwargs) -> None:

@@ -410,9 +410,10 @@ def display_and_persist_items(
         publish_result_table(pipeline_context, table, items, subject=subject)
         if not shown:
             try:
-                from SYS.rich_display import stdout_console
+                from SYS.rich_display import stdout_console, suspend_live_output
 
-                stdout_console().print(table)
+                with suspend_live_output():
+                    stdout_console().print(table)
                 shown = True
             except Exception:
                 pass

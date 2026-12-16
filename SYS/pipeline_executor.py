@@ -2466,10 +2466,12 @@ class PipelineExecutor:
                             try:
                                 from SYS.rich_display import (
                                     stdout_console,
+                                    suspend_live_output,
                                 )
 
-                                stdout_console().print()
-                                stdout_console().print(new_table)
+                                with suspend_live_output():
+                                    stdout_console().print()
+                                    stdout_console().print(new_table)
                             except Exception:
                                 logger.exception(
                                     "Failed to render filter overlay to stdout_console"
@@ -2803,12 +2805,14 @@ class PipelineExecutor:
                                         try:
                                             from SYS.rich_display import (
                                                 stdout_console,
+                                                suspend_live_output,
                                             )
 
-                                            stdout_console().print()
-                                            stdout_console().print(
-                                                post_stage_table
-                                            )
+                                            with suspend_live_output():
+                                                stdout_console().print()
+                                                stdout_console().print(
+                                                    post_stage_table
+                                                )
                                         except Exception:
                                             pass
                                     logger.info(
@@ -2888,10 +2892,12 @@ class PipelineExecutor:
                             try:
                                 from SYS.rich_display import (
                                     stdout_console,
+                                    suspend_live_output,
                                 )
 
-                                stdout_console().print()
-                                stdout_console().print(output_table)
+                                with suspend_live_output():
+                                    stdout_console().print()
+                                    stdout_console().print(output_table)
                             except Exception:
                                 logger.exception(
                                     "Failed to render output_table to stdout_console"

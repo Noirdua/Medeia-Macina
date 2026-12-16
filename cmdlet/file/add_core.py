@@ -493,9 +493,10 @@ class Add_File(Cmdlet):
                     }
                 )
                 try:
-                    from SYS.rich_display import stdout_console
+                    from SYS.rich_display import stdout_console, suspend_live_output
 
-                    stdout_console().print(table)
+                    with suspend_live_output():
+                        stdout_console().print(table)
                     setattr(table, "_rendered_by_cmdlet", True)
                 except Exception:
                     pass
