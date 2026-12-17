@@ -1070,6 +1070,14 @@ class Plugin(ABC):
         _ = stage_is_last
         return False
 
+    def api_profile(self) -> Dict[str, Any]:
+        """Tell the HTTP API how a selected row should be shown.
+
+        ``select`` is ``item`` for a store file panel with tags, or ``command``
+        when ``@`` should run the row action and show the next table.
+        """
+        return {"select": "command", "tags": False}
+
     def show_selection_details(
         self,
         selected_items: List[Any],

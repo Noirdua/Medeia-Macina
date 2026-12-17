@@ -681,9 +681,13 @@ class CLI:
         config = self._config_loader.load()
         debug_enabled = sync_debug_from_config(config)
         try:
-            from plugins.api.server import ensure_started
+            from plugins.api.server import ensure_started, owns_listener
 
-            ensure_started(config)
+            address = ensure_started(config)
+            if address and owns_listener():
+                _add_startup_check("LISTENING", "API", detail=address)
+            elif address:
+                _add_startup_check("ALREADY", "API", detail=address)
         except Exception:
             pass
         _install_rich_traceback(show_locals=debug_enabled)
