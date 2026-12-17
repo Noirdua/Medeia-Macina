@@ -1837,9 +1837,7 @@ class PipelineExecutor:
         try:
             from SYS.rich_display import terminal_supports_live_progress
 
-            if (not quiet_mode) and terminal_supports_live_progress():
-                from SYS.models import PipelineLiveProgress
-
+            if True:
                 pipe_stage_indices: List[int] = []
                 pipe_labels: List[str] = []
                 for idx, stage_tokens in enumerate(stages):
@@ -1911,23 +1909,32 @@ class PipelineExecutor:
                     )
 
                 if pipe_labels:
-                    progress_ui = PipelineLiveProgress(pipe_labels, enabled=True)
-                    progress_ui.start()
-                    try:
-                        from SYS import pipeline as _pipeline_ctx
+                    from SYS import pipeline as _pipeline_ctx
 
-                        if hasattr(_pipeline_ctx, "set_live_progress"):
-                            _pipeline_ctx.set_live_progress(progress_ui)
-                        if hasattr(_pipeline_ctx, "get_progress_event_callback"):
-                            progress_cb = _pipeline_ctx.get_progress_event_callback()
+                    progress_cb = None
+                    if hasattr(_pipeline_ctx, "get_progress_event_callback"):
+                        progress_cb = _pipeline_ctx.get_progress_event_callback()
+                    if (not quiet_mode) and terminal_supports_live_progress():
+                        from SYS.models import PipelineLiveProgress
+
+                        progress_ui = PipelineLiveProgress(pipe_labels, enabled=True)
+                        progress_ui.start()
+                    elif callable(progress_cb):
+                        from SYS.models import HeadlessPipelineProgress
+
+                        progress_ui = HeadlessPipelineProgress(pipe_labels)
+                    if progress_ui is not None:
+                        try:
+                            if hasattr(_pipeline_ctx, "set_live_progress"):
+                                _pipeline_ctx.set_live_progress(progress_ui)
                             if callable(progress_cb) and hasattr(
                                 progress_ui, "set_event_callback"
                             ):
                                 progress_ui.set_event_callback(progress_cb)
-                    except Exception:
-                        logger.exception(
-                            "Failed to register PipelineLiveProgress with pipeline context"
-                        )
+                        except Exception:
+                            logger.exception(
+                                "Failed to register PipelineLiveProgress with pipeline context"
+                            )
                     pipe_index_by_stage = {
                         stage_idx: pipe_idx
                         for pipe_idx, stage_idx in enumerate(pipe_stage_indices)

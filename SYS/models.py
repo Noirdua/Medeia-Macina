@@ -1850,3 +1850,142 @@ class ResultRow:
     def __str__(self) -> str:
         """String representation of the row."""
         return " | ".join(str(col) for col in self.columns)
+
+
+class HeadlessPipelineProgress:
+    """Event-only progress sink for non-TTY callers such as the HTTP API."""
+
+    def __init__(self, pipe_labels: List[str]) -> None:
+        self._pipe_labels = [str(x) for x in (pipe_labels or [])]
+        self._event_callback: Any = None
+        self._lock = RLock()
+        self._totals = [0 for _ in self._pipe_labels]
+        self._done = [0 for _ in self._pipe_labels]
+        self._percent = [0 for _ in self._pipe_labels]
+        self._transfers: Dict[str, Dict[str, Any]] = {}
+
+    def _label(self, index: int) -> str:
+        if 0 <= index < len(self._pipe_labels):
+            return self._pipe_labels[index]
+        return str(index)
+
+    def set_event_callback(self, callback: Any) -> None:
+        self._event_callback = callback
+
+    def _emit_event(self, event: str, **payload: Any) -> None:
+        callback = self._event_callback
+        if not callable(callback):
+            return
+        data: Dict[str, Any] = {"phase": "progress", "event": str(event or "")}
+        data.update(payload)
+        try:
+            callback(data)
+        except Exception:
+            logger.exception("Failed to emit headless progress event '%s'", event)
+
+    def set_active_subtask_text(self, text: Optional[str]) -> None:
+        self._emit_event("status", pipe_index=0, pipe_label=self._label(0), text=str(text or ""))
+
+    def begin_pipe(self, pipe_index: int, *, total_items: int = 1, items_preview: Any = None) -> None:
+        idx = int(pipe_index)
+        if 0 <= idx < len(self._totals):
+            self._totals[idx] = max(1, int(total_items or 1))
+            self._done[idx] = 0
+            self._percent[idx] = 0
+        self._emit_event(
+            "pipe-begin",
+            pipe_index=idx,
+            pipe_label=self._label(idx),
+            total_items=max(1, int(total_items or 1)),
+            percent_mode=True,
+        )
+
+    def on_emit(self, pipe_index: int, emitted: Any) -> None:
+        idx = int(pipe_index)
+        if 0 <= idx < len(self._done):
+            self._done[idx] += 1
+            total = max(1, self._totals[idx] or 1)
+            self._percent[idx] = min(100, int(round(self._done[idx] * 100 / total)))
+            done = self._done[idx]
+        else:
+            total = 1
+            done = 1
+        self._emit_event(
+            "pipe-emit",
+            pipe_index=idx,
+            pipe_label=self._label(idx),
+            completed=done,
+            total=total,
+            item_label=_pipeline_progress_item_label(emitted),
+        )
+
+    def finish_pipe(self, pipe_index: int, force_complete: bool = False) -> None:
+        idx = int(pipe_index)
+        if 0 <= idx < len(self._percent):
+            if force_complete:
+                self._percent[idx] = 100
+            self._done[idx] = max(self._done[idx], self._totals[idx] or 1)
+        self._emit_event(
+            "pipe-finish",
+            pipe_index=idx,
+            pipe_label=self._label(idx),
+            completed=self._done[idx] if 0 <= idx < len(self._done) else 1,
+            total=max(1, self._totals[idx] if 0 <= idx < len(self._totals) else 1),
+        )
+
+    def set_pipe_status_text(self, pipe_index: int, text: str) -> None:
+        idx = int(pipe_index)
+        self._emit_event("status", pipe_index=idx, pipe_label=self._label(idx), text=str(text or ""))
+
+    def clear_pipe_status_text(self, pipe_index: int) -> None:
+        return
+
+    def set_pipe_percent(self, pipe_index: int, percent: int) -> None:
+        idx = int(pipe_index)
+        pct = max(0, min(100, int(percent)))
+        if 0 <= idx < len(self._percent):
+            self._percent[idx] = pct
+        self._emit_event("pipe-percent", pipe_index=idx, pipe_label=self._label(idx), percent=pct)
+
+    def begin_transfer(self, *, label: str, total: Optional[int] = None) -> None:
+        key = str(label or "transfer")
+        self._transfers[key] = {"completed": 0, "total": int(total or 0)}
+        self._emit_event("transfer-begin", label=key, total=total)
+
+    def update_transfer(self, *, label: str, completed: Optional[int], total: Optional[int] = None) -> None:
+        key = str(label or "transfer")
+        entry = self._transfers.setdefault(key, {"completed": 0, "total": 0})
+        if completed is not None:
+            entry["completed"] = int(completed)
+        if total:
+            entry["total"] = int(total)
+        percent = None
+        if entry["total"] > 0:
+            percent = max(0, min(100, int(round(entry["completed"] * 100 / entry["total"]))))
+        self._emit_event(
+            "transfer",
+            label=key,
+            completed=entry["completed"],
+            total=entry["total"] or None,
+            percent=percent,
+        )
+
+    def finish_transfer(self, *, label: str) -> None:
+        key = str(label or "transfer")
+        self._transfers.pop(key, None)
+        self._emit_event("transfer-finish", label=key)
+
+    def complete_all_pipes(self) -> None:
+        for idx in range(len(self._pipe_labels)):
+            self._percent[idx] = 100
+            self._done[idx] = max(1, self._totals[idx])
+            self._emit_event(
+                "pipe-finish",
+                pipe_index=idx,
+                pipe_label=self._label(idx),
+                completed=self._done[idx],
+                total=self._done[idx],
+            )
+
+    def stop(self) -> None:
+        return
