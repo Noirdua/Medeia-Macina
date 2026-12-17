@@ -767,10 +767,6 @@ def _handle_storage_backend(
             and len(local_hash) == 64
             and dup_hash != local_hash
         ):
-            debug(
-                f"[add-file] URL exists as {dup_hash[:12]} in '{backend_name}' "
-                f"but local file hash is {local_hash[:12]}; uploading new bytes"
-            )
             duplicate_hash = None
         if duplicate_hash:
             has_file = True
