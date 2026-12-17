@@ -680,6 +680,12 @@ class CLI:
 
         config = self._config_loader.load()
         debug_enabled = sync_debug_from_config(config)
+        try:
+            from plugins.api.server import ensure_started
+
+            ensure_started(config)
+        except Exception:
+            pass
         _install_rich_traceback(show_locals=debug_enabled)
         _add_startup_check("ENABLED" if debug_enabled else "DISABLED", "DEBUGGING")
 
