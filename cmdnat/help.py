@@ -281,6 +281,32 @@ def _gather_metadata_from_cmdlet_classes() -> Tuple[Dict[str, Dict[str, Any]], D
     return metadata, alias_map
 
 
+def build_command_catalog() -> List[Dict[str, Any]]:
+    """Return JSON-safe metadata for every registered cmdlet."""
+    metadata, _alias_map = _gather_metadata_from_cmdlet_classes()
+    commands: List[Dict[str, Any]] = []
+    for key, meta in sorted(metadata.items()):
+        args = []
+        for arg in meta.get("args") or []:
+            if isinstance(arg, dict):
+                args.append({str(k): v for k, v in arg.items()})
+            else:
+                try:
+                    args.append(_cmdlet_arg_to_dict(arg))
+                except Exception:
+                    continue
+        commands.append({
+            "name": str(meta.get("name") or key),
+            "group": _help_group(key),
+            "summary": str(meta.get("summary") or ""),
+            "usage": str(meta.get("usage") or ""),
+            "aliases": [str(a) for a in (meta.get("aliases") or []) if a],
+            "args": args,
+            "examples": [str(example) for example in (meta.get("examples") or []) if example],
+        })
+    return commands
+
+
 def _find_cmd_metadata(name: str,
                        metadata: Dict[str,
                                       Dict[str,
