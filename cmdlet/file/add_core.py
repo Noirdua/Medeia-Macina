@@ -427,12 +427,18 @@ class Add_File(Cmdlet):
             items_to_process = list(result)
         else:
             items_to_process = [result]
+        skipped_duplicate_items: List[Any] = []
         if isinstance(items_to_process, list) and Add_File._normalize_plugin_key(plugin_name) in {"hydrusnetwork", "hydrus"}:
+            before_duplicate_filter = list(items_to_process)
             items_to_process = Add_File._without_hydrus_duplicates(
                 items_to_process,
                 config,
                 instance_name=str(plugin_instance or location or "").strip(),
             )
+            kept_ids = {id(item) for item in items_to_process}
+            skipped_duplicate_items = [
+                item for item in before_duplicate_filter if id(item) not in kept_ids
+            ]
 
         if dir_scan_mode:
             try:
@@ -831,6 +837,31 @@ class Add_File(Cmdlet):
                 )
             except Exception:
                 pass
+
+        if skipped_duplicate_items:
+            for skipped_item in skipped_duplicate_items:
+                try:
+                    if isinstance(skipped_item, dict):
+                        skipped_payload = dict(skipped_item)
+                    elif hasattr(skipped_item, "to_dict"):
+                        skipped_payload = dict(skipped_item.to_dict())
+                    else:
+                        continue
+                    base_title = str(
+                        skipped_payload.get("title")
+                        or skipped_payload.get("name")
+                        or skipped_payload.get("path")
+                        or "item"
+                    ).strip()
+                    skipped_payload["title"] = f"{base_title} (already stored)"
+                    skipped_payload["store"] = str(
+                        plugin_instance or effective_storage_backend_name or ""
+                    )
+                    skipped_payload["plugin"] = "hydrusnetwork"
+                    skipped_payload["status"] = "already stored"
+                    collected_payloads.append(skipped_payload)
+                except Exception:
+                    continue
 
         if collected_payloads and is_last_stage and (
             want_final_search_file or local_export_destination

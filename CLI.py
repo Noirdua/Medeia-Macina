@@ -330,8 +330,22 @@ class CLI:
 
         self._pipeline_executor = PipelineExecutor(config_loader=self._config_loader)
 
+    def _execute_tokens_anywhere(self, tokens: List[str], *, command_text: str = "") -> int:
+        try:
+            from plugins.api.client import run_tokens_via_api
+        except Exception:
+            return int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
+        try:
+            routed = run_tokens_via_api(tokens, command_text=command_text)
+        except Exception as exc:
+            print(f"API frontend error: {exc}", file=sys.stderr)
+            return 1
+        if routed is not None:
+            return int(routed)
+        return int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
+
     def _run_tokens(self, tokens: List[str], *, exit_on_error: bool = False) -> int:
-        code = int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
+        code = self._execute_tokens_anywhere(tokens)
         if exit_on_error and code:
             raise typer.Exit(code=code)
         return code
@@ -378,7 +392,7 @@ class CLI:
             "command_text": command_text,
         }
         try:
-            code = int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
+            code = self._execute_tokens_anywhere(tokens, command_text=command_text)
         except typer.Exit as exc:
             code = int(getattr(exc, "exit_code", 1) or 0)
         except SystemExit as exc:
@@ -533,12 +547,63 @@ class CLI:
         def repl() -> None:
             self.run_repl()
 
+        @app.command("api")
+        def api_command(
+            start: bool = typer.Option(False, "--start", help="Start the API in the background (default)"),
+            stop: bool = typer.Option(False, "--stop", help="Stop the running API"),
+            restart: bool = typer.Option(False, "--restart", help="Restart the background API"),
+            status: bool = typer.Option(False, "--status", help="Show API status"),
+            foreground: bool = typer.Option(False, "--foreground", help="Run the API in this window"),
+        ) -> None:
+            import time
+            from plugins.api import server as api_server
+
+            if restart:
+                api_server.stop_running()
+                settings = api_server.read_settings()
+                deadline = time.time() + 3.0
+                while time.time() < deadline and api_server._api_already_running(int(settings.get("port") or 8765)):
+                    time.sleep(0.1)
+                raise typer.Exit(api_server.start_background())
+            if stop:
+                raise typer.Exit(api_server.stop_running())
+            if status:
+                data = api_server.running_status()
+                settings = api_server.read_settings()
+                host = api_server._local_host(settings)
+                port = int(settings.get("port") or 8765)
+                if data:
+                    print(f"Medeia API running at http://{host}:{port} (pid {data.get('pid', '?')})")
+                    raise typer.Exit(0)
+                print(f"Medeia API is not running (http://{host}:{port}).")
+                raise typer.Exit(1)
+            if foreground:
+                settings = api_server.read_settings()
+                if not settings.get("enabled"):
+                    print("Medeia API plugin is disabled. Set plugin.api.enabled true first (.config).")
+                    raise typer.Exit(1)
+                address = api_server.ensure_started()
+                if not address:
+                    raise typer.Exit(1)
+                if not api_server.owns_listener():
+                    print(f"Medeia API already running at {address}")
+                    raise typer.Exit(0)
+                api_server._mark_warmup_started()
+                print(f"Medeia API listening at {address}. Press Ctrl+C to stop.")
+                try:
+                    api_server.wait_for_shutdown()
+                except KeyboardInterrupt:
+                    api_server.request_shutdown()
+                    api_server.wait_for_shutdown(2.0)
+                raise typer.Exit(0)
+            raise typer.Exit(api_server.start_background())
+
         @app.callback(invoke_without_command=True)
         def main_callback(ctx: typer.Context) -> None:
             if ctx.invoked_subcommand is None:
                 self.run_repl()
 
-        _ = (pipeline, repl, main_callback)
+        _ = (pipeline, repl, api_command, main_callback)
 
         # Dynamically register all cmdlets as top-level Typer commands so users can
         # invoke `mm <cmdlet> [args]` directly from the shell. We use Click/Typer
@@ -546,7 +611,7 @@ class CLI:
         # the cmdlet system without Typer trying to parse them.
         try:
             names = list_cmdlet_names()
-            skip = {"pipeline", "repl"}
+            skip = {"pipeline", "repl", "api"}
             for nm in names:
                 if not nm or nm in skip:
                     continue
@@ -1091,6 +1156,16 @@ class CLI:
 
                 if len(tokens) == 1 and tokens[0] == "@,,":
                     try:
+                        from plugins.api.client import navigate_history_via_api
+
+                        routed = navigate_history_via_api("next")
+                    except Exception:
+                        routed = None
+                    if routed is not None:
+                        if not routed:
+                            print("No forward history available", file=sys.stderr)
+                        continue
+                    try:
                         from SYS import pipeline as ctx
 
                         if ctx.restore_next_result_table():
@@ -1121,6 +1196,16 @@ class CLI:
                     continue
 
                 if len(tokens) == 1 and tokens[0] == "@..":
+                    try:
+                        from plugins.api.client import navigate_history_via_api
+
+                        routed = navigate_history_via_api("previous")
+                    except Exception:
+                        routed = None
+                    if routed is not None:
+                        if not routed:
+                            print("Result table history is empty", file=sys.stderr)
+                        continue
                     try:
                         from SYS import pipeline as ctx
 

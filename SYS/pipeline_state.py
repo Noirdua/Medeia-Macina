@@ -268,6 +268,16 @@ def new_pipeline_state() -> Any:
         _CTX_STATE.reset(token)
 
 
+@contextmanager
+def use_pipeline_state(state: PipelineState) -> Any:
+    """Run the current context against an explicitly owned PipelineState."""
+    token = _CTX_STATE.set(state)
+    try:
+        yield state
+    finally:
+        _CTX_STATE.reset(token)
+
+
 def get_pipeline_state() -> PipelineState:
     return _get_pipeline_state()
 
@@ -1320,6 +1330,7 @@ __all__ = [
     "_get_pipeline_state",
     "get_pipeline_state",
     "new_pipeline_state",
+    "use_pipeline_state",
     # Constants
     "MAX_RESULT_TABLE_HISTORY",
     "PIPELINE_MISSING",

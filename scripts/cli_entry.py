@@ -91,6 +91,47 @@ def _strip_mode_args(args: List[str]) -> List[str]:
     return out
 
 
+def _run_api_frontend(clean_args: List[str]) -> Optional[int]:
+    """Try to execute a one-shot command through the local API without importing CLI."""
+    if "medeia_entry" in sys.modules or "pytest" in sys.modules:
+        return None
+    first = str(clean_args[0]) if clean_args else ""
+    if first in {"api", "repl", "help"} or first.startswith("-"):
+        return None
+    if any(token in {"-h", "--help"} for token in clean_args):
+        return None
+    pipeline_text: Optional[str] = None
+    if first == "pipeline":
+        if any(
+            token in {"--metadata-json", "-m", "--seeds-json", "-s"}
+            or token.startswith("--metadata-json=")
+            or token.startswith("--seeds-json=")
+            for token in clean_args
+        ):
+            return None
+        pipeline_text = ""
+        for index, token in enumerate(clean_args):
+            if token in {"--pipeline", "-p"} and index + 1 < len(clean_args):
+                pipeline_text = str(clean_args[index + 1])
+                break
+            if token.startswith("--pipeline="):
+                pipeline_text = token.split("=", 1)[1]
+                break
+        if not pipeline_text.strip():
+            return None
+    try:
+        from plugins.api.client import run_command_via_api, run_tokens_via_api
+    except Exception:
+        return None
+    try:
+        if pipeline_text is not None:
+            return run_command_via_api(pipeline_text)
+        return run_tokens_via_api(list(clean_args))
+    except Exception as exc:
+        print(f"API frontend error: {exc}", file=sys.stderr)
+        return 1
+
+
 def _run_cli(clean_args: List[str]) -> int:
     """Run the CLI runner (MedeiaCLI) with cleaned argv list.
 
@@ -101,6 +142,10 @@ def _run_cli(clean_args: List[str]) -> int:
          use `MedeiaCLI` from there.
       3) Otherwise fail with a helpful message suggesting an editable install.
     """
+    routed = _run_api_frontend(clean_args)
+    if routed is not None:
+        return int(routed)
+
     try:
         sys.argv[1:] = list(clean_args)
     except Exception:

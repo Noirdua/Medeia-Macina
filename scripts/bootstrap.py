@@ -123,6 +123,7 @@ FALLBACK_REPO_URLS = (
 REPO_URL = str(os.environ.get("MM_REPO_URL") or "").strip()
 HYDRUS_REPO_URL = "https://github.com/hydrusnetwork/hydrus.git"
 HYDRUS_WEB_GUI_REPO_URL = str(os.environ.get("MM_HYDRUS_WEB_GUI_REPO") or "").strip()
+MEDEIA_GUI_REPO_URL = str(os.environ.get("MM_MEDEIA_GUI_REPO") or "").strip()
 
 
 def repo_url_candidates() -> list[str]:
@@ -606,6 +607,29 @@ def main() -> int:
         help="Service name used for the Hydrus web GUI auto-start registration",
     )
     parser.add_argument(
+        "--frontend",
+        choices=("cli", "gui", "both"),
+        default=None,
+        help="Frontend to install: cli (mm REPL), gui (API + web console), or both",
+    )
+    parser.add_argument(
+        "--medeia-gui-repo",
+        type=str,
+        default=None,
+        help="Local path or git URL for the Medeia GUI project (or set MM_MEDEIA_GUI_REPO)",
+    )
+    parser.add_argument(
+        "--medeia-gui-dest",
+        type=str,
+        default="Medeia-Gui",
+        help="Folder name used when cloning Medeia GUI next to the repo (default: Medeia-Gui)",
+    )
+    parser.add_argument(
+        "--skip-gui-npm",
+        action="store_true",
+        help="Skip npm install/build when installing the Medeia GUI frontend",
+    )
+    parser.add_argument(
         "--uninstall",
         action="store_true",
         help="Uninstall local .venv and user shims (non-interactive)",
@@ -920,6 +944,142 @@ def main() -> int:
             print(f"Error updating legacy config: {e}")
             return False
 
+    def _prompt_frontend_choice() -> str:
+        if args.frontend in {"cli", "gui", "both"}:
+            return args.frontend
+        print("\n[Frontend]")
+        print(" 1) CLI (terminal / REPL)")
+        print(" 2) Web GUI (Medeia API + browser console)")
+        print(" 3) Both")
+        try:
+            answer = input("Choose frontend [1/2/3] (default 1): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return "cli"
+        return {"1": "cli", "cli": "cli", "2": "gui", "gui": "gui", "web": "gui", "3": "both", "both": "both"}.get(answer, "cli")
+
+    def _enable_api_plugin_config(root: Path) -> bool:
+        db_path = root / "medios.db"
+        try:
+            import json
+            import sqlite3
+
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(str(db_path), timeout=30.0) as conn:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS config_plugin ("
+                    "plugin TEXT NOT NULL, instance TEXT NOT NULL, document TEXT NOT NULL, "
+                    "PRIMARY KEY (plugin, instance))"
+                )
+                row = conn.execute(
+                    "SELECT document FROM config_plugin WHERE plugin='api' AND instance='default'"
+                ).fetchone()
+                document: dict = {}
+                if row and row[0]:
+                    try:
+                        parsed = json.loads(row[0])
+                        if isinstance(parsed, dict):
+                            document = parsed
+                    except Exception:
+                        document = {}
+                document["enabled"] = "True"
+                document["frontend"] = "True"
+                document.setdefault("host", "0.0.0.0")
+                document.setdefault("port", 8765)
+                document.setdefault("token", "")
+                document.setdefault("instance", "rpi")
+                encoded = json.dumps(document, ensure_ascii=False)
+                if row:
+                    conn.execute(
+                        "UPDATE config_plugin SET document=? WHERE plugin='api' AND instance='default'",
+                        (encoded,),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO config_plugin (plugin, instance, document) VALUES ('api','default',?)",
+                        (encoded,),
+                    )
+                conn.commit()
+            return True
+        except Exception as exc:
+            print(f"Warning: could not enable the API plugin in {db_path}: {exc}", file=sys.stderr)
+            return False
+
+    def _is_medeia_gui_dir(path: Path) -> bool:
+        return (path / "package.json").exists() and (path / "vite.config.ts").exists()
+
+    def _resolve_medeia_gui_source() -> tuple[str, str] | None:
+        explicit = str(args.medeia_gui_repo or MEDEIA_GUI_REPO_URL or "").strip()
+        if explicit:
+            expanded = Path(os.path.expandvars(os.path.expanduser(explicit)))
+            if expanded.exists():
+                return "local", str(expanded.resolve())
+            return "git", explicit
+        bases = []
+        if repo_root is not None:
+            bases.extend([repo_root, repo_root.parent])
+        bases.extend([Path.cwd(), Path.cwd().parent])
+        for base in bases:
+            for name in ("Medeia-Gui", "medeia-gui", "medeia_gui"):
+                candidate = base / name
+                if _is_medeia_gui_dir(candidate):
+                    return "local", str(candidate.resolve())
+        try:
+            if sys.stdin.isatty():
+                print("\n[Medeia GUI Frontend]")
+                print("Path or git URL to the Medeia-Gui project (leave blank to skip):")
+                answer = input("Medeia GUI source: ").strip()
+                if answer:
+                    expanded = Path(os.path.expandvars(os.path.expanduser(answer)))
+                    if expanded.exists():
+                        return "local", str(expanded.resolve())
+                    return "git", answer
+        except (EOFError, KeyboardInterrupt):
+            pass
+        return None
+
+    def _install_medeia_gui_frontend(frontend_mode: str) -> bool:
+        if frontend_mode == "cli":
+            return True
+        source = _resolve_medeia_gui_source()
+        if source is None:
+            print(
+                "Error: Medeia GUI source not found. Pass --medeia-gui-repo PATH_OR_URL or set MM_MEDEIA_GUI_REPO.",
+                file=sys.stderr,
+            )
+            return False
+        kind, value = source
+        if kind == "local":
+            gui_dir = Path(value)
+            if not _is_medeia_gui_dir(gui_dir):
+                print(f"Error: {gui_dir} is not a Medeia GUI project.", file=sys.stderr)
+                return False
+        else:
+            root_parent = repo_root.parent if repo_root else Path.cwd()
+            gui_dir = root_parent / args.medeia_gui_dest
+            if _is_medeia_gui_dir(gui_dir) and (gui_dir / ".git").exists():
+                run(["git", "-C", str(gui_dir), "pull", "--ff-only"], check=False)
+            elif not _is_medeia_gui_dir(gui_dir):
+                print(f"Cloning Medeia GUI from {value} into {gui_dir}...")
+                if not _clone_repo(value, gui_dir, depth=1):
+                    return False
+        if not args.skip_gui_npm:
+            npm = shutil.which("npm") or shutil.which("npm.cmd")
+            if not npm:
+                print("Error: npm is required to install/build the Medeia GUI frontend.", file=sys.stderr)
+                return False
+            npm_base = [npm]
+            if os.name == "nt" and str(npm).lower().endswith((".cmd", ".bat")):
+                npm_base = ["cmd", "/c", npm]
+            print(f"Installing Medeia GUI dependencies in {gui_dir}...")
+            run(npm_base + ["install", "--no-audit", "--no-fund"], cwd=gui_dir, quiet=args.quiet and not args.debug, debug=args.debug)
+            print("Building Medeia GUI...")
+            run(npm_base + ["run", "build"], cwd=gui_dir, quiet=args.quiet and not args.debug, debug=args.debug)
+        _enable_api_plugin_config(repo_root)
+        print(f"Medeia GUI ready at: {gui_dir}")
+        print("Start API: mm api --start")
+        print(f"Start GUI: cd \"{gui_dir}\" && npm run preview")
+        return True
+
     def _interactive_menu() -> str | int:
         """Show a simple interactive menu to choose install/uninstall tasks."""
         try:
@@ -948,21 +1108,17 @@ def main() -> int:
                 print(border.center(term_width))
                 print("\n")
                 
-                # Define menu options
-                service_option = (
-                    "5) Install Hydrus System Service (Auto-update + Headless)"
-                    if installed
-                    else "4) Install Hydrus System Service (Auto-update + Headless)"
-                )
-                options = [
-                    "1) Reinstall" if installed else "1) Install",
-                    "2) Extras > HydrusNetwork",
-                    "3) Extras > Hydrus Web GUI",
+                menu_actions = [
+                    ("install", "Reinstall" if installed else "Install"),
+                    ("extras_hydrus", "Extras > HydrusNetwork"),
+                    ("extras_hydrus_web_gui", "Extras > Hydrus Web GUI"),
+                    ("extras_medeia_gui", "Extras > Medeia GUI Frontend"),
                 ]
                 if installed:
-                    options.append("4) Uninstall")
-                options.append(service_option)
-                options.append("q) Quit")
+                    menu_actions.append(("uninstall", "Uninstall"))
+                menu_actions.append(("install_service", "Install Hydrus System Service (Auto-update + Headless)"))
+                menu_actions.append(("quit", "Quit"))
+                options = [f"{index}) {label}" for index, (_, label) in enumerate(menu_actions, 1)]
 
                 # Center the block of options by finding the longest one
                 max_opt_width = max(len(opt) for opt in options)
@@ -981,24 +1137,25 @@ def main() -> int:
                     # EOF (e.g. piped install): do not redraw forever.
                     return "install"
                 choice = line.strip().lower()
-                
-                if choice in ("1", "install", "reinstall"):
-                    return "install"
-                
-                if choice in ("2", "extras", "hydrus"):
-                    return "extras_hydrus"
-
-                if choice in ("3", "web", "webgui", "gui"):
-                    return "extras_hydrus_web_gui"
-                
-                if installed and choice in ("4", "uninstall"):
-                    return "uninstall"
-                
-                if (installed and choice == "5") or (not installed and choice == "4"):
-                    return "install_service"
-                
                 if choice in ("q", "quit", "exit"):
                     return 0
+                if choice.isdigit():
+                    index = int(choice) - 1
+                    if 0 <= index < len(menu_actions):
+                        action_key = menu_actions[index][0]
+                        return 0 if action_key == "quit" else action_key
+                if choice in ("install", "reinstall"):
+                    return "install"
+                if choice in ("extras", "hydrus"):
+                    return "extras_hydrus"
+                if choice in ("web", "webgui"):
+                    return "extras_hydrus_web_gui"
+                if choice in ("medeia", "medeiagui", "frontend"):
+                    return "extras_medeia_gui"
+                if installed and choice == "uninstall":
+                    return "uninstall"
+                if choice == "service":
+                    return "install_service"
         except EOFError:
             return "install"
 
@@ -1669,6 +1826,8 @@ def main() -> int:
                 args.skip_deps = False
                 args.install_editable = True
                 args.no_playwright = True
+                if args.frontend is None:
+                    args.frontend = _prompt_frontend_choice()
                 # Break the loop to proceed with the main installation steps below
                 break
             elif sel == "extras_hydrus":
@@ -1718,6 +1877,19 @@ def main() -> int:
                 sys.stdout.flush()
                 sys.stdin.readline()
                 continue
+            elif sel == "extras_medeia_gui":
+                if not _ensure_repo_available():
+                    return 1
+                print("\nInstalling Medeia GUI frontend and enabling the API plugin...")
+                ok = _install_medeia_gui_frontend("gui")
+                if ok:
+                    print("\nMedeia GUI frontend installation finished.")
+                else:
+                    print("\nMedeia GUI frontend installation failed.")
+                sys.stdout.write("Press Enter to return to menu...")
+                sys.stdout.flush()
+                sys.stdin.readline()
+                continue
             elif sel == "install_service":
                 # Direct path input for the target repository
                 print("\n[ SYSTEM SERVICE INSTALLATION ]")
@@ -1759,6 +1931,9 @@ def main() -> int:
     if not is_in_repo:
         if not _ensure_repo_available():
             return 1
+    if args.frontend is None:
+        args.frontend = "cli"
+    frontend_mode = args.frontend
 
     if sys.version_info < (3, 8):
         print("Warning: Python 3.8+ is recommended.", file=sys.stderr)
@@ -1804,6 +1979,8 @@ def main() -> int:
         if getattr(args, "install_deno", False):
             total_steps += 1
         if args.install_hydrus_web_gui:
+            total_steps += 1
+        if frontend_mode in {"gui", "both"}:
             total_steps += 1
     
     pb = ProgressBar(total_steps, quiet=args.quiet or args.debug)
@@ -2051,6 +2228,11 @@ def main() -> int:
                 setup_mpv_handler=args.setup_hydrus_web_gui_mpv_handler,
             )
             if not ok:
+                return 1
+
+        if frontend_mode in {"gui", "both"}:
+            pb.update("Installing Medeia GUI frontend...")
+            if not _install_medeia_gui_frontend(frontend_mode):
                 return 1
 
         # 10. Finalizing setup
@@ -2486,8 +2668,12 @@ if (Test-Path (Join-Path $repo 'CLI.py')) {
             print()
             print("Installation completed successfully.")
             print(f"Environment path: {venv_dir}")
-            print("Launch command from terminal: mm")
-            print("Inside the app: .config")
+            print(f"Frontend: {frontend_mode}")
+            if frontend_mode in {"cli", "both"}:
+                print("Launch command from terminal: mm")
+                print("Inside the app: .config")
+            if frontend_mode in {"gui", "both"}:
+                print("Start API: mm api --start")
             print()
         return 0
 

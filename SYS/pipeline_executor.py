@@ -1837,108 +1837,107 @@ class PipelineExecutor:
         try:
             from SYS.rich_display import terminal_supports_live_progress
 
-            if True:
-                pipe_stage_indices: List[int] = []
-                pipe_labels: List[str] = []
-                for idx, stage_tokens in enumerate(stages):
-                    if not stage_tokens:
-                        continue
-                    name = str(stage_tokens[0]).replace("_", "-").lower()
-                    if name == "@" or name.startswith("@"):
-                        continue
+            pipe_stage_indices: List[int] = []
+            pipe_labels: List[str] = []
+            for idx, stage_tokens in enumerate(stages):
+                if not stage_tokens:
+                    continue
+                name = str(stage_tokens[0]).replace("_", "-").lower()
+                if name == "@" or name.startswith("@"):
+                    continue
 
-                    if (
-                        PipelineExecutor._stage_file_action(stage_tokens)
-                        == "add-file"
-                        or name in {"add_file"}
-                    ):
-                        try:
-                            from pathlib import Path as _Path
+                if (
+                    PipelineExecutor._stage_file_action(stage_tokens)
+                    == "add-file"
+                    or name in {"add_file"}
+                ):
+                    try:
+                        from pathlib import Path as _Path
 
-                            toks = list(stage_tokens[1:])
-                            i = 0
-                            while i < len(toks):
-                                t = str(toks[i])
-                                low = t.lower().strip()
-                                if low in {"-path", "--path", "-p"} and i + 1 < len(
-                                    toks
-                                ):
-                                    nxt = str(toks[i + 1])
-                                    if nxt and ("," not in nxt):
-                                        p = _Path(nxt)
-                                        if p.exists() and p.is_dir():
-                                            name = ""
-                                            break
-                                    i += 2
-                                    continue
-                                i += 1
-                        except Exception:
-                            logger.exception(
-                                "Failed to inspect add-file stage tokens for potential directory; skipping Live progress"
-                            )
-                        if not name:
-                            continue
-                    if name in {
-                        "get-relationship",
-                        "get-rel",
-                        "get-metadata",
-                        ".pipe",
-                        ".mpv",
-                        ".matrix",
-                        ".help",
-                        "help",
-                        "?",
-                        ".config",
-                        ".status",
-                        ".table",
-                        ".worker",
-                        ".adjective",
-                        ".telegram",
-                        "telegram",
-                    }:
-                        continue
-                    if (
-                        PipelineExecutor._stage_file_action(stage_tokens)
-                        == "delete-file"
-                        or name in {"del-file"}
-                    ):
-                        continue
-                    pipe_stage_indices.append(idx)
-                    pipe_labels.append(
-                        PipelineExecutor._stage_progress_label(stage_tokens) or name
-                    )
-
-                if pipe_labels:
-                    from SYS import pipeline as _pipeline_ctx
-
-                    progress_cb = None
-                    if hasattr(_pipeline_ctx, "get_progress_event_callback"):
-                        progress_cb = _pipeline_ctx.get_progress_event_callback()
-                    if (not quiet_mode) and terminal_supports_live_progress():
-                        from SYS.models import PipelineLiveProgress
-
-                        progress_ui = PipelineLiveProgress(pipe_labels, enabled=True)
-                        progress_ui.start()
-                    elif callable(progress_cb):
-                        from SYS.models import HeadlessPipelineProgress
-
-                        progress_ui = HeadlessPipelineProgress(pipe_labels)
-                    if progress_ui is not None:
-                        try:
-                            if hasattr(_pipeline_ctx, "set_live_progress"):
-                                _pipeline_ctx.set_live_progress(progress_ui)
-                            if callable(progress_cb) and hasattr(
-                                progress_ui, "set_event_callback"
+                        toks = list(stage_tokens[1:])
+                        i = 0
+                        while i < len(toks):
+                            t = str(toks[i])
+                            low = t.lower().strip()
+                            if low in {"-path", "--path", "-p"} and i + 1 < len(
+                                toks
                             ):
-                                progress_ui.set_event_callback(progress_cb)
-                        except Exception:
-                            logger.exception(
-                                "Failed to register PipelineLiveProgress with pipeline context"
-                            )
-                    pipe_index_by_stage = {
-                        stage_idx: pipe_idx
-                        for pipe_idx, stage_idx in enumerate(pipe_stage_indices)
-                    }
+                                nxt = str(toks[i + 1])
+                                if nxt and ("," not in nxt):
+                                    p = _Path(nxt)
+                                    if p.exists() and p.is_dir():
+                                        name = ""
+                                        break
+                                i += 2
+                                continue
+                            i += 1
+                    except Exception:
+                        logger.exception(
+                            "Failed to inspect add-file stage tokens for potential directory; skipping Live progress"
+                        )
+                    if not name:
+                        continue
+                if name in {
+                    "get-relationship",
+                    "get-rel",
+                    "get-metadata",
+                    ".pipe",
+                    ".mpv",
+                    ".matrix",
+                    ".help",
+                    "help",
+                    "?",
+                    ".config",
+                    ".status",
+                    ".table",
+                    ".worker",
+                    ".adjective",
+                    ".telegram",
+                    "telegram",
+                }:
+                    continue
+                if (
+                    PipelineExecutor._stage_file_action(stage_tokens)
+                    == "delete-file"
+                    or name in {"del-file"}
+                ):
+                    continue
+                pipe_stage_indices.append(idx)
+                pipe_labels.append(
+                    PipelineExecutor._stage_progress_label(stage_tokens) or name
+                )
+
+            if pipe_labels:
+                from SYS import pipeline as _pipeline_ctx
+
+                progress_cb = None
+                if hasattr(_pipeline_ctx, "get_progress_event_callback"):
+                    progress_cb = _pipeline_ctx.get_progress_event_callback()
+                if (not quiet_mode) and terminal_supports_live_progress():
+                    from SYS.models import PipelineLiveProgress
+
+                    progress_ui = PipelineLiveProgress(pipe_labels, enabled=True)
+                    progress_ui.start()
+                elif callable(progress_cb):
+                    from SYS.models import HeadlessPipelineProgress
+
+                    progress_ui = HeadlessPipelineProgress(pipe_labels)
+                if progress_ui is not None:
+                    try:
+                        if hasattr(_pipeline_ctx, "set_live_progress"):
+                            _pipeline_ctx.set_live_progress(progress_ui)
+                        if callable(progress_cb) and hasattr(
+                            progress_ui, "set_event_callback"
+                        ):
+                            progress_ui.set_event_callback(progress_cb)
+                    except Exception:
+                        logger.exception(
+                            "Failed to register PipelineLiveProgress with pipeline context"
+                        )
+                pipe_index_by_stage = {
+                    stage_idx: pipe_idx
+                    for pipe_idx, stage_idx in enumerate(pipe_stage_indices)
+                }
         except Exception:
             progress_ui = None
             pipe_index_by_stage = {}
