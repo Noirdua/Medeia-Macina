@@ -170,9 +170,10 @@ def _run_cli(clean_args: List[str]) -> int:
         try:
             repo_root = _ensure_repo_root_on_sys_path()
             try:
+                from SYS.database import DB_PATH
                 from SYS.env_check import apply_debug_from_config
 
-                apply_debug_from_config(repo_root / "medios.db")
+                apply_debug_from_config(DB_PATH)
             except Exception:
                 pass
             from CLI import CLI as _M  # type: ignore
