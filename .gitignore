@@ -249,4 +249,10 @@ medeia-macina*
 /plugins/*
 !/plugins/README.md
 !/plugins/__init__.py
-.kilo
+.kilo# Local test/build scratch
+test_output/
+output/
+test-results/
+playwright-report/
+.vscode/*
+!.vscode/settings.json
