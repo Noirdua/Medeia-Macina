@@ -59,9 +59,10 @@ Requirements:
 - Git (used to clone the repository)
 - `mpv` recommended for playback workflows
 
-The canonical installer is [`scripts/bootstrap.py`](https://github.com/Noirdua/Medeia-Macina/blob/main/scripts/bootstrap.py).
-It works on Linux, macOS, and Windows. It creates a `.venv`, installs
-dependencies, and exposes the `mm` console command.
+The canonical installer lives in the separate `Medeia-Macina-API` repository (`scripts/bootstrap.py`).
+It installs the API service by default and supports CLI/GUI frontend options
+(`--frontend cli|api|gui|both`). It creates a `.venv`, installs dependencies,
+and optionally exposes the `mm` console command for the CLI frontend.
 
 You do not need to clone the repository first. The script fetches the source
 itself. Git is still required.
@@ -71,13 +72,13 @@ itself. Git is still required.
 Linux / macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Noirdua/Medeia-Macina/main/scripts/bootstrap.py | python3 - --no-mpv --no-deno --no-playwright
+python3 Medeia-Macina-API/scripts/bootstrap.py --frontend cli
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/Noirdua/Medeia-Macina/main/scripts/bootstrap.py | python - --no-mpv --no-deno --no-playwright
+python Medeia-Macina-API/scripts/bootstrap.py --frontend cli
 ```
 
 ### Linux / macOS
@@ -85,19 +86,19 @@ irm https://raw.githubusercontent.com/Noirdua/Medeia-Macina/main/scripts/bootstr
 From a git checkout:
 
 ```bash
-python3 scripts/bootstrap.py
+python3 ../Medeia-Macina-API/scripts/bootstrap.py --frontend cli
 ```
 
 For an editable development install:
 
 ```bash
-python3 scripts/bootstrap.py --install-editable
+python3 ../Medeia-Macina-API/scripts/bootstrap.py --frontend cli --install-editable
 ```
 
 Skip optional runtime dependencies when they are already managed separately:
 
 ```bash
-python3 scripts/bootstrap.py --no-mpv --no-deno --no-playwright
+python3 ../Medeia-Macina-API/scripts/bootstrap.py --frontend cli --no-mpv --no-deno --no-playwright
 ```
 
 After installation, `mm` is available globally as `~/.local/bin/mm`. Make sure
@@ -108,13 +109,13 @@ After installation, `mm` is available globally as `~/.local/bin/mm`. Make sure
 From a git checkout:
 
 ```powershell
-python scripts/bootstrap.py --install-editable
+python ../Medeia-Macina-API/scripts/bootstrap.py --frontend cli --install-editable
 ```
 
 Or use the PowerShell wrapper if preferred:
 
 ```powershell
-.\scripts\bootstrap.ps1 -Editable
+.\..\Medeia-Macina-API\scripts\bootstrap.ps1 -Editable
 ```
 
 Use `-NoMpv`, `-NoDeno`, or `-NoPlaywright` to skip optional external runtimes.
@@ -132,9 +133,8 @@ Use `-NoMpv`, `-NoDeno`, or `-NoPlaywright` to skip optional external runtimes.
 | `-y, --yes` | Assume yes for confirmation prompts |
 | `--uninstall` | Remove local `.venv` and user shims |
 
-Platform-specific wrappers (`bootstrap.ps1`, `bootstrap.sh`) delegate to the
-Python bootstrap and accept equivalent flags. `python scripts/bootstrap.py` is
-the recommended entry point on all platforms.
+Platform-specific wrappers (`bootstrap.ps1`, `bootstrap.sh`) live in the
+`Medeia-Macina-API` repo and delegate to its Python bootstrap.
 
 ## First Run
 
@@ -199,7 +199,7 @@ The exact meaning of `@1` depends on the current table and plugin. For example, 
 - [docs/plugin_authoring.md](docs/plugin_authoring.md)
 - [docs/ftp_plugin_tutorial.md](docs/ftp_plugin_tutorial.md)
 - [docs/scp_plugin_tutorial.md](docs/scp_plugin_tutorial.md)
-- [docs/BOOTSTRAP_TROUBLESHOOTING.md](docs/BOOTSTRAP_TROUBLESHOOTING.md)
+- [Medeia-Macina-API bootstrap troubleshooting](../Medeia-Macina-API/docs/BOOTSTRAP_TROUBLESHOOTING.md)
 
 ## Current Direction
 

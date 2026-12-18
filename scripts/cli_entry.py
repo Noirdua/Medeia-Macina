@@ -120,7 +120,7 @@ def _run_api_frontend(clean_args: List[str]) -> Optional[int]:
         if not pipeline_text.strip():
             return None
     try:
-        from plugins.api.client import run_command_via_api, run_tokens_via_api
+        from medeia_api.client import run_command_via_api, run_tokens_via_api
     except Exception:
         return None
     try:

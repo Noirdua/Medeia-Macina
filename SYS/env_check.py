@@ -61,7 +61,7 @@ def check_urllib3_compat() -> Tuple[bool, str]:
                 "  python -m pip uninstall urllib3-future -y",
                 "  python -m pip install --upgrade --force-reinstall urllib3",
                 "  python -m pip install niquests -U",
-                "You may also re-run the bootstrap script: scripts\\bootstrap.ps1 (Windows) or scripts/bootstrap.sh (POSIX).",
+                "You may also re-run the Medeia-Macina-API installer (scripts\\bootstrap.ps1 on Windows or scripts/bootstrap.sh on POSIX).",
             ]
         )
         return False, "\n".join(lines)
@@ -94,7 +94,7 @@ def check_urllib3_compat() -> Tuple[bool, str]:
                 "  python -m pip uninstall urllib3-future -y",
                 "  python -m pip install --upgrade --force-reinstall urllib3",
                 "  python -m pip install niquests -U",
-                "You may also re-run the bootstrap script: scripts\\bootstrap.ps1 (Windows) or scripts/bootstrap.sh (POSIX).",
+                "You may also re-run the Medeia-Macina-API installer (scripts\\bootstrap.ps1 on Windows or scripts/bootstrap.sh on POSIX).",
             ]
         )
         return False, "\n".join(lines)

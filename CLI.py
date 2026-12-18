@@ -332,7 +332,7 @@ class CLI:
 
     def _execute_tokens_anywhere(self, tokens: List[str], *, command_text: str = "") -> int:
         try:
-            from plugins.api.client import run_tokens_via_api
+            from medeia_api.client import run_tokens_via_api
         except Exception:
             return int(self._pipeline_executor.execute_tokens(list(tokens)) or 0)
         try:
@@ -556,7 +556,16 @@ class CLI:
             foreground: bool = typer.Option(False, "--foreground", help="Run the API in this window"),
         ) -> None:
             import time
-            from plugins.api import server as api_server
+
+            try:
+                from medeia_api import server as api_server
+            except ImportError:
+                print(
+                    "Medeia API package is not installed. Install Medeia-Macina-API "
+                    "or run bootstrap with --frontend api/gui/both.",
+                    file=sys.stderr,
+                )
+                raise typer.Exit(1)
 
             if restart:
                 api_server.stop_running()
@@ -746,7 +755,7 @@ class CLI:
         config = self._config_loader.load()
         debug_enabled = sync_debug_from_config(config)
         try:
-            from plugins.api.server import ensure_started, owns_listener
+            from medeia_api.server import ensure_started, owns_listener
 
             address = ensure_started(config)
             if address and owns_listener():
@@ -1156,7 +1165,7 @@ class CLI:
 
                 if len(tokens) == 1 and tokens[0] == "@,,":
                     try:
-                        from plugins.api.client import navigate_history_via_api
+                        from medeia_api.client import navigate_history_via_api
 
                         routed = navigate_history_via_api("next")
                     except Exception:
@@ -1197,7 +1206,7 @@ class CLI:
 
                 if len(tokens) == 1 and tokens[0] == "@..":
                     try:
-                        from plugins.api.client import navigate_history_via_api
+                        from medeia_api.client import navigate_history_via_api
 
                         routed = navigate_history_via_api("previous")
                     except Exception:

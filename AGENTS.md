@@ -8,7 +8,7 @@ Medeia-Macina (`mm` / `medeia`) is a **text-first media CLI**: search, download,
 
 Public name: **plugin**. Internal Python type is `PluginCore.base.Plugin` (`Provider` is an alias). Config is stored under `plugin.*`.
 
-Python: **3.10–3.13** (`pyproject.toml` says `>=3.10,<3.15`). Installer: `scripts/bootstrap.py`. Console entry: `scripts.cli_entry:main` → `CLI.MedeiaCLI`.
+Python: **3.10–3.13** (`pyproject.toml` says `>=3.10,<3.15`). Installer lives in the separate `Medeia-Macina-API` repo (`scripts/bootstrap.py`). API package: `medeia_api`. Console entry: `scripts.cli_entry:main` → `CLI.MedeiaCLI`.
 
 Do **not** invent URLs. Use URLs from the user, local files, or this repo’s docs. Do **not** commit unless explicitly asked.
 
@@ -22,7 +22,6 @@ Startup chrome is loadable from `design/`: `mm.md` (`[mm]` launcher prefix), `ka
 | `CLI.py` | REPL, pipeline parsing, `@N` selection, `.config` |
 | `SYS/cli_completer.py` | Prompt-toolkit cmdlet/plugin/instance completion |
 | `scripts/cli_entry.py` | `mm` / `medeia` launcher; puts repo root on `sys.path` |
-| `scripts/bootstrap.py` | Canonical installer (venv, deps, Hydrus extra, systemd service) |
 | `scripts/run_client.py` | Hydrus **headless launcher** + service install helpers |
 | `scripts/hydrusnetwork.py` | Hydrus **clone/venv/deps**; imports helpers from `run_client.py` |
 | `cmdlet/` | User commands (`file -search`, `file -add`, metadata cmdlets) |
@@ -113,7 +112,7 @@ Three layers — do not add a fourth:
 ## Commands
 
 ```bash
-python scripts/bootstrap.py          # install / extras / Hydrus service
+# Installer lives in Medeia-Macina-API: python scripts/bootstrap.py --frontend cli|api|gui|both
 mm                                   # REPL
 python -m py_compile <paths>         # quick syntax check
 python -m PluginCore.validate        # plugin layout/contract checks
